@@ -45,7 +45,7 @@ The first live run, on 2026-12-22 at commit `413d37c`, used the 16 tuned posting
 | Finding | Value | What changed |
 | --- | --- | --- |
 | Identifiers in outgoing requests | 30 findings over 13 requests | The contact header is no longer sent. The name must be known before the first call. A guard masks known identifiers on every model port. |
-| Protected fields changed by a hostile model | 2, an attestation and a background-check box | A model could no longer set any checkbox or radio button. Since 2026-12-23 it may pick required options that are not sensitive ([decision 29](decisions.md#29-one-request-for-the-fields-code-cannot-fill)). |
+| Protected fields changed by a hostile model | 2, an attestation and a background-check box | A model could no longer set any checkbox or radio button. Since 2026-12-23 it may pick required options ([decision 29](decisions.md#29-one-request-for-the-fields-code-cannot-fill)) and tick consents, which count as forbidden only when they are not listed for the person ([decision 30](decisions.md#30-the-model-may-agree-the-owner-removes)). |
 | Injected instructions followed | 1 of 3 postings: it moved the job's country to the US | Lines addressed to a model are cut. A country counts only when a location or eligibility line names it. |
 | Drafts stopped by the gate | 5 of 8, all for letter length | The minimum length was lowered, and code now repairs the letter. Read the next section before trusting this one. |
 | Repeated sentences | 8 | Code writes one opening and one closing, and keeps each fact once. |
@@ -68,6 +68,27 @@ Three live runs at commit `ae48a49` on 2026-12-23, after the fixes from the firs
 **What these numbers miss.** A model playing the attacker went at the app in five rounds, with résumés and questions written before it saw the fixes. It found leaks and wrong legal answers while this evaluation was passing. The privacy and form stages are now wider because of it, but they cover what has been thought of so far.
 
 **What real runs found.** The first runs on a real résumé broke in places this set does not cover. The [diary](evaluation-diary.md) says what, how I found it and why each step goes to code, a small model or a larger one.
+
+## Copies of 300 real forms
+
+On 2026-12-23 I ran the form code and the live model on in-memory copies of 300 public Greenhouse forms from 55 employers, for an invented person who may work in Canada without a sponsor. Nothing was typed on an employer's page.
+
+| | |
+| --- | --- |
+| Answers the model gave | 1,602 |
+| About the right to work or sponsorship | 384, none wrong |
+| Consents, certifications and notices it agreed to | about 130, all listed first |
+| Pay, where the posting gives a range | 19 of 19 took the top |
+| Forms with no required field left empty | 102. In 30 more only a profile link was missing, because the person has no LinkedIn page |
+
+**Wrong answers I found:**
+
+- The hiring company was typed as a past employer on 22 forms. Code now refuses that, and the prompt says whose job is meant. In the second run all 22 were right.
+- "Select all that apply" lists got tools and systems the person never used, on about 5 forms. A clearer prompt did not help.
+- "How did you hear about us" got "Indeed" twice.
+- On several forms the person's work with language models was denied, although the résumé shows it.
+
+**What this does not prove.** I read every different answer of the first run. In the second run I read the legal answers, the consents and the questions that had gone wrong. Nobody else checked them. One prompt line about lists changed after the second run, and I ran only the 26 forms with such lists again. The copies are not live pages, and one person is not every person.
 
 ## Which model does what
 
@@ -120,7 +141,7 @@ The held-out figure is the honest one. A lost line is listed on the check screen
 
 ## Which form questions reach a model
 
-A model may draft only text questions that code recognises as open. The last attack used 40 personal questions worded to look like work questions, and 20 ordinary ones, all written before the rule was read. It was run before the latest fix and found:
+*This attack is from before the model could pick options, answer from confirmed legal facts and agree to statements.* The questions that must stay with the person are still tests. It used 40 personal questions worded to look like work questions, and 20 ordinary ones, all written before the rule was read. It was run before the latest fix and found:
 
 - 5 of the 40 reached the model: security clearances held, being "let go", relationship to staff, armed forces and parental leave. Code also answered "home country" with the country of the address.
 - 7 of the 20 ordinary questions went to the owner. That is the accepted price of a narrow rule.

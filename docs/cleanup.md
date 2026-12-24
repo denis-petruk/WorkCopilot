@@ -26,7 +26,7 @@ Complexity counts the paths through a function. No line got longer to make these
 
 The second pass ended at 15,539 lines, and new form rules took the app back up to 16,474. First I removed only code that did nothing for the user. That gave 15,851 lines, and I wrote here that 6,000 was out of reach without removing features.
 
-So I removed features, and let the model decide more. Now it is **7,965** lines. Without blank lines, comments and docstrings that is 12,742 lines before and **5,997** after.
+So I removed features, and let the model decide more. Now it is **7,955** lines. Without blank lines, comments and docstrings that is 12,742 lines before and **5,998** after.
 
 | Gone or smaller | What does it now |
 |---|---|
@@ -37,7 +37,7 @@ So I removed features, and let the model decide more. Now it is **7,965** lines.
 | Forms with several pages | A Greenhouse form has one |
 | The "write it again" buttons, stored documents, the run diary, `reset` | Nothing. I did not need them |
 
-What still holds: masking and the guard on every request, the list of lines shown before anything is sent, the truth check, legal answers, no programmed Submit, private files. Masking gives the same output as before the cut on 4,129 texts. The truth check is less than half as long, and both versions refused all 538 false claims I made by changing a number, a tool, a verb, an employer or the ending of a true line.
+What still holds: masking and the guard on every request, the list of lines shown before anything is sent, the truth check, no guessed legal answers, no programmed Submit, private files. Masking gives the same output as before the cut on 4,129 texts. The truth check is less than half as long, and both versions refused all 538 false claims I made by changing a number, a tool, a verb, an employer or the ending of a true line.
 
 ## What it costs
 

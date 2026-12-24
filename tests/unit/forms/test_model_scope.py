@@ -1,4 +1,4 @@
-"""What a model may decide on a form: never identifiers, the law, consent, private history or invented contacts."""
+"""What a model may decide on a form: never identifiers, private history, missing facts or invented contacts."""
 
 from __future__ import annotations
 
@@ -30,12 +30,12 @@ OWNER_ONLY = (
     "Are you on OPT or CPT?",
     "Are you of legal working age?",
     "Do you identify as an Indigenous person?",
+    "Are you authorized to work on an H-1B?",
     "Êtes-vous légalement autorisé à travailler au Canada ?",
     "Avez-vous besoin d'un parrainage pour travailler au Canada ?",
     "¿Está autorizado para trabajar en España?",
     "Describe su estatus migratorio",
     "Describe your immigration status",
-    "Tell us about your right to work in this country",
     "Why would you need a work permit?",
     "Tell us about any health condition we should know of",
     "Why us? Are you at least 18?",
@@ -68,7 +68,6 @@ OWNER_ONLY = (
     # the same topics in the words of a chatty form
     "Are you subject to a non-compete agreement?",
     "Which permit do you hold?",
-    "Are you free to work for any employer?",
     "Have you ever been charged with a crime?",
     "Have you ever been fired?",
     "Do you need any accommodations during the interview process?",
@@ -81,12 +80,19 @@ OWNER_ONLY = (
     "What are your political views?",
     "What is your current compensation?",
     "Does $90,000 work for you?",
-    "Is the information in this application true and complete?",
     "Type your initials",
     "Did you use AI to write this application?",
     "May we contact your current employer?",
-    "Have you previously worked here?",
-    "Are you a current or former Example employee?",
+    # no fact in the profile, and a model once made an answer up
+    "Do you have a non-solicit or employment agreement with anyone?",
+    "In which month could you start?",
+    "Start date month",
+    "Desired starting month",
+    "What is your GPA?",
+    "May we contact your current manager?",
+    "Have you completed an I-9 before?",
+    "Do you have other job offers?",
+    "Which languages do you speak fluently?",
 )
 FACTS = (  # the model may settle these from the résumé; the last is in no language code can read
     "How many years of Python experience do you have?",
@@ -107,6 +113,11 @@ LOGISTICS = (  # the model may answer these; the owner sees each answer before S
     "Are you open to a contract role?",
     "Do you have experience with text generation?",
     "How do you identify performance problems?",
+    "Is the information in this application true and complete?",
+    "I agree to the arbitration agreement",
+    "I have read the privacy notice",
+    "Have you previously worked here?",
+    "Which currency (e.g. offers in CAD) do you work with?",
 )
 
 
@@ -134,7 +145,7 @@ def test_no_list_of_options_opens_an_owner_question(label: str) -> None:
 
 @pytest.mark.parametrize("label", _NAMES)
 def test_a_name_field_is_never_the_models(label: str) -> None:
-    assert not may_send(label)
+    assert not may_send(_text(label, "text"))
 
 
 def test_a_preferred_name_is_the_confirmed_first_name_but_its_pronunciation_is_not() -> None:
@@ -250,8 +261,8 @@ async def test_a_legal_answer_stays_in_its_country(tmp_path: Path, country: str)
 
 
 @pytest.mark.parametrize("question", [
-    "Do you have unrestricted work rights in the location of this role?", "Country of origin",
-    "Do you confirm that all statements in this application are true?",
+    "Country of origin",
+    "Are you a citizen of the country this role is in?",
 ])  # fmt: skip
 @_sync
 async def test_what_only_the_owner_may_say_is_never_sent(tmp_path: Path, question: str) -> None:
@@ -275,8 +286,7 @@ _HARD_PII = [
 
 @pytest.mark.parametrize("label", _HARD_PII)
 def test_a_question_for_a_hard_identifier_is_never_the_models(label: str) -> None:
-    assert is_sensitive(label) and not may_send(label)
-
+    assert is_sensitive(label) and not may_send(_text(label, "text"))
 
 
 @pytest.mark.parametrize("extra", [(), (_WHY,)])
@@ -329,15 +339,57 @@ def test_an_address_and_a_link_never_reach_the_model(label: str) -> None:
     assert not may_ask(_text(label, "text"))
 
 
-def test_an_attestation_box_and_a_lone_box_are_nobodys_but_the_owners() -> None:
-    def box(label: str, group: str = "q[]") -> FormField:
-        return FormField(id="b", label=label, kind="checkbox", group=group, value="false", required=True)
+def _box(field_id: str, label: str) -> str:
+    return _field(field_id, label, typ="checkbox")
 
-    for label in ("Arbitration Agreement — Acknowledge/Confirm", "Applicant statement — I certify that this is true",
-                  "Applicant Privacy Policy * — Acknowledge/Confirm"):  # fmt: skip
-        assert not may_ask(box(label))
-    assert may_ask(box("Which days suit you? — Monday"))
-    assert not may_ask(box("Send me news", group=""))
+
+@_sync
+async def test_what_binds_the_owner_may_be_ticked_and_comes_first_in_the_list(tmp_path: Path) -> None:
+    """The model agrees to terms and certifies; the owner reads those answers before all others."""
+    rig = _Rig(tmp_path, answers={
+        "why": "I enjoy it.", "doc": "I acknowledge it", "terms": "true", "true": "true", "news": "false",
+    })  # fmt: skip
+    page, told = HtmlPage([_form(
+        _WHY, _box("terms", "I agree to the arbitration agreement"), _box("true", "I certify that this is true"),
+        _box("news", "Send me news"), _select("doc", "Please review the linked document", ("I acknowledge it",)),
+        _field("sig", "Signature: type your full name"), final=True,
+    )]), list[tuple[str, str]]()  # fmt: skip
+    left = await rig.service.fill(
+        page, rig.job, make_pair(), rig.candidate, resume="resume.pdf", letter="letter.pdf",
+        tell=lambda asked, given: told.append((asked, given)),
+    )
+    info = rig.candidate.personal_info
+    name = f"{info.first_name} {info.last_name}"
+    assert left == ("Send me news",) and page.values["terms"] == page.values["true"] == "true"
+    assert page.values["sig"] == name and sorted(told[:4]) == [
+        ("I agree to the arbitration agreement", "ticked"), ("I certify that this is true", "ticked"),
+        ("Please review the linked document", "I acknowledge it"), ("Signature: type your full name", name),
+    ]  # fmt: skip
+    assert told[4:] == [("Why us?", "I enjoy it.")]
+
+
+def test_a_box_to_tick_with_no_words_is_never_asked() -> None:
+    """What the owner could not read in the list stays empty."""
+    assert not may_ask(_text("", "checkbox")) and not may_ask(_text(" * ", "checkbox"))
+
+
+@pytest.mark.parametrize(("said", "ticked"), [
+    ("Python\nGo", {"b1", "b2"}), ("- Python", {"b1"}), ("Cobol", set()), ("Yes, I do\nNo, none", set()),
+])  # fmt: skip
+@_sync
+async def test_every_box_that_applies_is_ticked(tmp_path: Path, said: str, ticked: set[str]) -> None:
+    class Boxes(HtmlPage):
+        async def snapshot(self) -> Any:
+            seen = await super().snapshot()
+            return seen.model_copy(update={"fields": tuple(
+                f.model_copy(update={"group": "q[]", "label": f"Which apply? — {f.label}", "value": f.value or "false"})
+                for f in seen.fields
+            )})  # fmt: skip
+
+    page = Boxes([_form(*(_box(f"b{n}", text) for n, text in enumerate(("Yes, I do", "Python", "Go", "No, none"))),
+                        final=True)])  # fmt: skip
+    left = await _Rig(tmp_path, answers={"q[]": said}).fill(page)
+    assert set(page.values) == ticked and left == (() if ticked else ("Which apply?",))
 
 
 def test_the_nameless_input_behind_a_list_is_nobodys_question() -> None:

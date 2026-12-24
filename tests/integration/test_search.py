@@ -67,13 +67,24 @@ def test_what_was_approved_is_what_is_uploaded(monkeypatch: pytest.MonkeyPatch, 
 def test_what_only_the_owner_knows_is_listed_at_submit_and_never_asked_or_sent(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    rig = run_rig(monkeypatch, tmp_path, extra=_SALARY + _CERTIFY + _HUMAN)
+    rig = run_rig(monkeypatch, tmp_path, extra=_SALARY + _HUMAN)
     assert rig.run().ok
-    asked = ("What is your current salary?", "I certify that this is true.", "The check that you are human")
-    left = [q if q == CAPTCHA else f"{q} → left for you, your profile doesn’t say" for q in asked]
-    assert rig.owner.handovers == [(WROTE, *left)]
-    assert {"pay", "ok"}.isdisjoint(rig.pages[0].values) and rig.pages[0].values["fn"]
-    assert not any("salary" in text or "certify" in text for text in rig.wire.requests)
+    left = "What is your current salary? → left for you, your profile doesn’t say"
+    assert rig.owner.handovers == [(WROTE, left, CAPTCHA)]
+    assert "pay" not in rig.pages[0].values and rig.pages[0].values["fn"]
+    assert not any("salary" in text for text in rig.wire.requests)
+
+
+@pytest.mark.parametrize(("said", "listed"), [
+    ("true", ("I certify that this is true. → ticked", WROTE)),
+    ("", (WROTE, "I certify that this is true. → left for you, your profile doesn’t say")),
+])  # fmt: skip
+def test_a_statement_the_model_agrees_to_is_the_first_thing_the_owner_reads(
+    said: str, listed: tuple[str, ...], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    rig = run_rig(monkeypatch, tmp_path, extra=_CERTIFY, ticks={"ok": said})
+    assert rig.run().ok
+    assert rig.owner.handovers == [listed] and rig.pages[0].values.get("ok", "") == said
 
 
 @pytest.mark.parametrize(("page", "said"), [

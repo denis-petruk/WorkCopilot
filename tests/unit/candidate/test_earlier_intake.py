@@ -38,7 +38,7 @@ def test_an_earlier_profile_blocks_model_calls_until_the_resume_is_reviewed_agai
             "UPDATE candidates SET payload_json = json_remove(json_set(payload_json, '$.interests',"
             " json('[\"zzwithheld\"]')), '$.send_review_version')"
         )
-    guard = bootstrap._guarded(settings, _Never())
+    guard = bootstrap.model_port(settings, "MODEL_WRITER", given=_Never())
     with pytest.raises(CandidateNotReadyError, match="^candidate:resume_review_required$"):
         asyncio.run(guard.invoke(_request(), LLMRequest))
     with pytest.raises(SendReviewRequiredError):  # asked before anything is replaced

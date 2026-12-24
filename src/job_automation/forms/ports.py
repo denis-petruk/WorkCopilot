@@ -55,6 +55,7 @@ class OpenResponseRequest(BaseModel):
     questions: tuple[FormField, ...]
     home: str = ""  # city, region and country, only when a question is about a place
     posting_text: str = ""  # the employer's public text
+    facts: tuple[str, ...] = ()  # what the profile says for certain
 
 
 class FormOpenWriterPort(Protocol):

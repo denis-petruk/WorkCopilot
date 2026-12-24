@@ -13,7 +13,7 @@ def _month(raw: str | None) -> int | None:
     return int(raw[:4]) * 12 + int(raw[5:7] or 7) - 1 if raw else None
 
 
-def _months(positions: Sequence[Position], today: date) -> int | None:
+def months_worked(positions: Sequence[Position], today: date) -> int | None:
     """Months worked, with jobs held at the same time counted once; None when no job has dates."""
     now, spans = today.year * 12 + today.month - 1, list[tuple[int, int]]()
     for position in positions:
@@ -32,9 +32,9 @@ def _months(positions: Sequence[Position], today: date) -> int | None:
 def facts_for_matching(candidate: Candidate, today: date) -> list[str]:
     facts = []
     for position in (p for employer in candidate.employment for p in employer.positions):
-        months = _months([position], today)
+        months = months_worked([position], today)
         facts.append(f"Held: {position.title}" + (f", about {round(months / 12)} years" if months is not None else ""))
-    total = _months([p for employer in candidate.employment for p in employer.positions], today)
+    total = months_worked([p for employer in candidate.employment for p in employer.positions], today)
     facts += [f"All work together: about {round(total / 12)} years"] if total is not None else []
     for school in candidate.education:
         name = ", ".join(dict.fromkeys(p for p in (school.credential, school.program) if p))

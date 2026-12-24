@@ -70,7 +70,7 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 **Rejected:** One prompt that asks the model to be careful.
 **Costs:** More fields for the person to fill in.
 
-*Changed on 2026-12-23, later:* a model may now also decide required choices that are not sensitive. See decision 29.
+*Changed on 2026-12-23, later:* a model may now also decide required choices that are not sensitive, then also answer from confirmed legal facts and agree to statements. See decisions 29 and 30.
 
 ## 10. Outcomes are added, never rewritten
 
@@ -230,3 +230,12 @@ Code answers "No" when a form asks whether I worked at the company, and the rés
 **Why:** On real forms too much was left to the person. Most of it was simple: a choice from four options.
 **Rejected:** A rule for every new question, because each employer words them differently. One request per field, because it is slower and fails more often.
 **Costs:** A model can now pick wrongly on a real form, also on an optional consent such as being contacted by text message. The person has to read the list. The estimated median is the model's memory, not market data. A "No" taken from silence is wrong when the résumé leaves something out, such as a relative or a business of my own, and "unrestricted" is wrong for someone whose permit limits hours or employers. An attack with 116 invented questions found 63 sensitive ones in unusual words that reached the model; those words are now on the list, but a rule by words can miss the next one.
+
+*Changed on 2026-12-23, later:* consents, signatures and the right to work are now answered too, and "No" about a past job comes from a fact the model is given. See decision 30.
+
+## 30. The model may agree, the owner removes
+
+**What:** This is my rule now: the model fills in everything it can, and I remove what I disagree with. It gets facts from the profile (years of work, the right to work in the countries I confirmed, school, last job) and answers from them. It may tick consents, "I certify" and arbitration. Code types my name as a signature. Every answer is listed before Submit, what binds me comes first, and I can change it in Chrome. What cannot be listed stays empty. Code still refuses what the profile does not bear out, and never sends a question about a fact the profile does not hold.
+**Why:** The rules by wording had grown to hundreds of lines, and each form had a new wording. Most of what I had to fill in was the same few statements.
+**Rejected:** Letting the model answer everything. Without the facts and the checks it named the hiring company as my employer and made up a residence status. Also a parser for the posted pay range, about 45 lines: on the copies the model gave the top of the range 19 times out of 19.
+**Costs:** I am bound by statements the model ticked. If I do not read the list, I certify answers I have not checked, and I may accept arbitration without noticing. Lists of tools can hold ones I never used. "Notice period: 0 days" is a fixed fact in the code and is true for me only.

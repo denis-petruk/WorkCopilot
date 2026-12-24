@@ -57,10 +57,6 @@ def app_database(settings: AppSettings) -> SQLiteDatabase:
 # --- model ports -------------------------------------------------------------------------------------------------
 
 
-def _llm_adapter(settings: AppSettings, role: ModelRole) -> LLMPort:
-    return NvidiaLLMAdapter(settings, role)
-
-
 def _known_identifiers(settings: AppSettings) -> Callable[[], Identifiers]:
     """Read on every model call, so a profile saved a moment ago is already covered."""
     def load() -> Identifiers:
@@ -80,12 +76,6 @@ def _known_identifiers(settings: AppSettings) -> Callable[[], Identifiers]:
     return load
 
 
-def _guarded(settings: AppSettings, port: LLMPort) -> EgressGuard:
-    """Every model port goes through this: nothing that identifies the candidate leaves in a request."""
-    record = JsonlTraceSink(settings.app_data_root) if settings.trace_enabled else None
-    return EgressGuard(port, _known_identifiers(settings), record=record)
-
-
 def model_port(
     settings: AppSettings, role: ModelRole, *, given: LLMPort | None = None, traced_as: str | None = None,
 ) -> LLMPort:
@@ -93,12 +83,13 @@ def model_port(
 
     A ``given`` port is only guarded. ``traced_as`` names the workflow of a port whose caller writes no traces.
     """
-    port: LLMPort = _guarded(settings, given or _llm_adapter(settings, role))
+    sink = JsonlTraceSink(settings.app_data_root) if settings.trace_enabled else None
+    # every model port goes through the guard: nothing that identifies the candidate leaves in a request
+    port: LLMPort = EgressGuard(given or NvidiaLLMAdapter(settings, role), _known_identifiers(settings), record=sink)
     if given is None:
         port = RetryingLLMPort(port)
-    if traced_as is None or not settings.trace_enabled:
+    if traced_as is None or sink is None:
         return port
-    sink = JsonlTraceSink(settings.app_data_root)
     return TracingLLMPort(port, sink, workflow=traced_as, role=role, model=settings.effective_model_name(role))
 
 

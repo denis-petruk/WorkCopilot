@@ -71,7 +71,8 @@ The model needs to know what I did. It does not need to know who I am. My résum
 | Sent to NVIDIA | Kept on your computer |
 | --- | --- |
 | Employers, job titles, dates, projects, skills, education | Name, email, phone, street address, postal code, profile links |
-| Job descriptions, and the form questions code cannot answer | Work authorization, sponsorship and equal-opportunity answers |
+| Job descriptions, and the form questions code cannot answer | Equal-opportunity answers |
+| With a form: whether you may work in a country and need a sponsor there | Citizenship and any other legal status |
 | Your city, when a form question is about a place or about pay | Date of birth, ID numbers, current salary |
 
 It works in three steps. First, code sorts the résumé, and only work lines go into a request. The page shows you those exact lines before anything is sent. Second, a guard sits on every model connection and replaces known names, emails and phone numbers with placeholders. It is there for the day the first step misses something. Third, code puts the real name and contacts back on your own computer, in the PDF and in the form.
@@ -82,14 +83,15 @@ I do both because I do not trust one filter. In a test with 163 invented lines m
 
 I ask one question about every field: who can know the answer?
 
-1. **Code** fills what your profile already says: name, contacts, address, work permit, school, current job.
-2. **Code** also follows my own rules. If the résumé does not say I worked there, the answer is "No". "I have read your privacy policy" gets "Yes".
-3. **A model** gets the rest in one request. The larger one picks from the options or writes, and code refuses anything that is not on the list. It also gives the pay: the top of the posted range for my country, or its own estimate.
-4. **You** get what binds you: "I certify that this is true", arbitration, a work permit for a country your profile does not mention.
+1. **Code** fills what your profile already says: name, contacts, address, and your name where a form asks for a signature.
+2. **A model** gets the other required questions in one request, with a list of facts from your profile. It picks from the options or writes. It also gives the pay: the top of the posted range for your country, or its own estimate.
+3. **The model also agrees for you:** privacy policies, "I certify that this is true", arbitration.
+4. **Code** checks each answer. It refuses an option that is not on the list, an answer about the right to work that differs from yours, a past job you did not have, and more years than you have worked.
+5. **You** get what the profile does not say: citizenship, work in a country you did not confirm, a non-compete, current pay, health.
 
-Before Submit the app lists the model's answers and the ones that come from my rules. Read that list. These are my rules, so if you use the app, check that they are true for you too.
+Before Submit the app lists every answer of the model, and what binds you comes first. Read that list and change what is wrong in Chrome. These are my rules, so if you use the app, check that they fit you too. One of them says that you can start at once, with no notice period.
 
-I took the public questions of 43 real forms and ran the rules on them without sending anything. They hold 336 required fields. Code answers 268, a model is asked 51, and 17 stay with me. A few hours earlier 36 did. Since then I moved more of the 268 to the model, and I have not counted again.
+I filled copies of 300 real forms this way with an invented person, and nothing was sent. The model gave 1,602 answers. 102 forms had no required field left empty. [What went wrong](docs/evaluation.md#copies-of-300-real-forms) is listed too.
 
 ## How I evaluate the agent
 
@@ -101,7 +103,7 @@ The model here never decides what happens next. The steps are fixed, and the mod
 | Deciding if a job fits | 54 pairs of a posting and a person, with known answers | One wrong "yes" |
 | Writing the résumé and letter | Is every claim in the profile? | One invented claim |
 | Privacy | I catch each outgoing request and search it for personal data | One name, email or phone |
-| Forms | A fake model tries to change protected fields in real Chrome | One changed field, or a Submit |
+| Forms | A fake model tries to change protected fields in real Chrome | One changed field, a consent that is not listed for you, or a Submit |
 | Hostile postings | The job text gives the model orders | One order followed |
 
 The people and postings are invented. The graders are plain code, not another model, because code gives the same answer twice and I can read why something failed. The live part runs three times, because a model does not repeat itself, and the worst run counts.
@@ -144,9 +146,9 @@ Full numbers: [latest results](evals/results/latest.md). Method and limits: [eva
 
 ## Problems right now
 
-- **The model can answer a form wrongly.** In my last check it gave my experience as under 1.5 years on one form and over 3 on another. Asked about Go, C++ or Rust, it said yes and named Python and C#. Read its answers before Submit.
+- **The model can answer a form wrongly.** In "select all that apply" lists it ticks tools and systems the résumé does not name, such as PyTorch or C++. Sometimes it also plays experience down. Read its answers before Submit.
 - **The evaluation does not grade those answers yet.** It checks that protected fields are safe, not that "3 years" is right. This is what I would build next.
-- **It agrees to privacy policies that nobody has read.** I chose that to save time. Open the link if the policy matters to you, above all one about using AI in an application.
+- **It agrees to terms that nobody has read,** and it certifies that the application is true. I chose that to save time. You are bound by it, so read the first lines of the list, and open the link when it is about arbitration or about using AI in an application.
 - **One invented posting is still misread.** The model misses that it asks for Python and Docker, so the job looks like a better match than it is.
 - **Some false sentences pass the truth check.** 34 of 821 invented claims did when I last ran that set. Most swap words inside one true fact.
 - **Letters can be plain.** Code checks them against the profile, but no grader says whether they are convincing.

@@ -41,7 +41,7 @@ def database(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SQLiteDatabase:
     _restore("application.sql", root / "application.db")
     monkeypatch.setenv("JOB_AGENT_APP_DATA_ROOT", str(root))
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic")
-    monkeypatch.setattr(bootstrap, "_llm_adapter", lambda *_: SyntheticExtract())
+    monkeypatch.setattr(bootstrap, "NvidiaLLMAdapter", lambda *_: SyntheticExtract())
     upgraded = SQLiteDatabase(root / "application.db")
     assert upgraded.apply_migrations() == (8,)
     return upgraded

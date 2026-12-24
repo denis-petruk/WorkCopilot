@@ -42,14 +42,14 @@ async def test_a_control_that_refuses_its_value_is_left_to_the_owner(tmp_path: P
 async def test_a_legal_answer_that_does_not_stay_is_listed_too(tmp_path: Path) -> None:
     asked = "Are you legally authorized to work in Canada?"
     page = _Stubborn([_form(_field("auth", asked), final=True)], drops={"auth"})
-    assert await _Rig(tmp_path).fill(page) == (asked,)
+    assert await _Rig(tmp_path, answers={"auth": "Yes"}).fill(page) == (asked,)
 
 
 @_sync
 async def test_the_unrestricted_right_to_work_is_filled_and_shown(tmp_path: Path) -> None:
     asked = "Do you have the unrestricted right to work in the country where this role is located?"
     page = HtmlPage([_form(_select("q", asked, ("Yes", "No"), blank=""), final=True)])
-    assert await _Rig(tmp_path).fill(page) == ()
+    assert await _Rig(tmp_path, answers={"q": "Yes"}).fill(page) == ()
     assert page.values == {"q": "Yes"} and is_legal_fact(asked)
 
 
@@ -62,7 +62,7 @@ async def test_a_broken_page_is_not_the_owners_to_complete(tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize("question", [
-    "What is your current salary?", "I certify this is true.", "Do you consent to us keeping your data?",
+    "What is your current salary?", "What is your GPA?", "Are you bound by a non-compete?",
     "Are you a citizen?", "Have you ever been refused a visa?", "Do you hold a valid work permit?",
     "Social security number", "Personal website",
 ])  # fmt: skip

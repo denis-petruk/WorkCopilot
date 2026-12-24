@@ -2,13 +2,21 @@
 
 This is my diary of the project: what changed and why. Newest first. The longer reasoning is in [decisions](docs/decisions.md), and open defects are in [known issues](docs/known-issues.md).
 
+## 2026-12-23: the model answers from facts, and may agree for me
+
+- **The model gets a list of facts from my profile:** years of work, the right to work, school, last job. It answers from these. Code no longer keeps a list of legal question forms. The page now says that my right to work is sent with a form.
+- **The model may tick consents, "I certify" and arbitration, and code types my name as a signature.** Every such answer comes first in the list I check before Submit. *Why:* I decided to remove what I disagree with instead of filling in everything myself. *Risk:* I am bound by a statement I may only have skimmed. See [decision 30](docs/decisions.md#30-the-model-may-agree-the-owner-removes).
+- **Code refuses what the profile does not bear out:** a wrong answer about the right to work, a past job at the hiring company, more years than I have worked.
+- **Questions about facts the profile does not hold are never sent.** Citizenship, work in a country I did not confirm, a non-compete, the month I can start, GPA, contact with my employer and the I-9 stay empty. *Why:* the model made some of them up.
+- **I tried it on copies of 300 real forms with an invented person.** It typed the hiring company as a past employer on 22 of them. That is fixed. It still ticks skills nobody claimed in "select all that apply" lists. [The numbers](docs/evaluation.md#copies-of-300-real-forms).
+
 ## 2026-12-23: half the code, and the model decides more
 
-- **The app went from 12,742 to 5,997 lines of code.** *Why:* I want to be able to read all of it. What went and what it costs is in [the cleanup](docs/cleanup.md).
+- **The app went from 12,742 to 5,998 lines of code.** *Why:* I want to be able to read all of it. What went and what it costs is in [the cleanup](docs/cleanup.md).
 - **One request reads a posting and compares it with my profile.** It quotes the words that show each skill, and code checks that they are there. The skill catalog is gone. *Why:* the catalog knew software and little else, and it needed upkeep.
 - **One request reads a résumé.** *Why:* the stronger model does not need the parts, retries and repairs the small one did.
 - **The page asks for the name, city and country once.** *Why:* guessing them took hundreds of lines and was sometimes wrong.
-- **The model answers more form questions, pay among them.** Every answer is still listed before Submit. The law, consent, identity, health and current pay are still never the model's.
+- **The model answers more form questions, pay among them.** Every answer is still listed before Submit. Identity, health and current pay are still never the model's.
 - **The rewrite buttons, stored documents, the run diary and `reset` are gone.** *Why:* I did not use them.
 - **Résumés are read from PDF only, also in code.** *Why:* the page never took a Word file.
 

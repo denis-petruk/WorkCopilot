@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -55,8 +55,9 @@ class ClickedPage(HtmlPage):
 class Wire:
     """The NVIDIA endpoint: good answers, unless ``fault`` returns another reply for a request."""
 
-    def __init__(self) -> None:
+    def __init__(self, ticks: Mapping[str, str] | None = None) -> None:
         self.requests: list[str] = []
+        self.ticks = ticks or {}
         self.fault: Callable[[str, str], httpx.Response | None] = lambda schema, text: None
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
@@ -67,15 +68,15 @@ class Wire:
             return bad
         return reply({"content": json.dumps(self.answer(schema))})
 
-    @staticmethod
-    def answer(schema: str) -> Any:
+    def answer(self, schema: str) -> Any:
         if schema == "JobModel":
             return {"required_skills": [{"name": "Python", "shown_by": "Python"}], "score": 80}
         if schema == "_DraftDTO":
             return sample_tailor_case()["responses"][0]
         if schema == "_LetterDTO":
             return {"letter": "Still short."}
-        return {"answers": [{"id": "why", "value": "I enjoy building reliable services."}]}
+        said = {"why": "I enjoy building reliable services.", **self.ticks}
+        return {"answers": [{"id": key, "value": value} for key, value in said.items()]}
 
 
 class Owner:
@@ -141,9 +142,10 @@ class RunRig:
 
 def run_rig(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, jobs: int = 1, extra: str = "", before: Sequence[str] = (),
-    profile: dict[str, Any] | None = None, **settings: str,
+    profile: dict[str, Any] | None = None, ticks: Mapping[str, str] | None = None, **settings: str,
 ) -> RunRig:
-    """``extra`` is one more field of the form; ``before`` is shown in place of the form, page by page."""
+    """``extra`` is one more field of the form; ``before`` is shown in place of the form, page by page.
+    ``ticks`` is what the model answers for the boxes of ``extra``."""
     root = tmp_path / "data"
     env = {"APP_DATA_ROOT": str(root), "NVIDIA_API_KEY": "fiction-secret",
            "TRACE": "1", "GREENHOUSE_BOARDS": "example", **settings}
@@ -159,7 +161,7 @@ def run_rig(
         assert request.method == "GET" and str(request.url).startswith("https://boards-api.greenhouse.io/")
         return rows
 
-    wire, waits, pages, open_windows = Wire(), list[float](), list[ClickedPage](), list[str]()
+    wire, waits, pages, open_windows = Wire(ticks), list[float](), list[ClickedPage](), list[str]()
     install(monkeypatch, wire, board)
 
     async def no_wait(seconds: float) -> None:

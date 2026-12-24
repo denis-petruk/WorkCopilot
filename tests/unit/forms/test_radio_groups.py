@@ -1,4 +1,4 @@
-"""A radio group is one question: code ticks the button the confirmed answer names, or lists the question once."""
+"""A radio group is one question: the button of the answer is ticked, or the question is listed once."""
 
 from __future__ import annotations
 
@@ -48,8 +48,9 @@ def _legal(country: str) -> _Radios:
 
 
 @_sync
-async def test_authorization_radios_are_filled_from_the_confirmed_profile(tmp_path: Path) -> None:
-    rig, page = _Rig(tmp_path), _legal("Canada")  # the profile confirms: allowed in CA, no sponsorship
+async def test_authorization_radios_take_the_answers_the_profile_confirms(tmp_path: Path) -> None:
+    # the profile confirms: allowed in CA, no sponsorship
+    rig, page = _Rig(tmp_path, answers={"auth": "Yes", "visa": "No"}), _legal("Canada")
     assert await rig.fill(page) == () and page.values == {"auth_y": "true", "visa_n": "true"}
 
 

@@ -229,7 +229,7 @@ def serving(monkeypatch: pytest.MonkeyPatch, search: Any, model: Any = None) -> 
     monkeypatch.setattr(_owner, "keyring", MemoryKeys())
     monkeypatch.setattr(web, "search_jobs", search)
     port = model or SyntheticExtract()
-    monkeypatch.setattr(bootstrap, "_llm_adapter", lambda *_: port)
+    monkeypatch.setattr(bootstrap, "NvidiaLLMAdapter", lambda *_: port)
     with running(web.Server()) as page:
         yield page
 

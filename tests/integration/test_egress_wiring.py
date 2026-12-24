@@ -65,7 +65,7 @@ def test_every_port_is_guarded_and_guarded_again_on_the_retry(
         return None
 
     monkeypatch.setattr(llm_retry, "_sleep", no_wait)
-    monkeypatch.setattr(bootstrap, "_llm_adapter", lambda *_: port)
+    monkeypatch.setattr(bootstrap, "NvidiaLLMAdapter", lambda *_: port)
     given = None if configured else port
     guard: Any
     if builder == "forms":

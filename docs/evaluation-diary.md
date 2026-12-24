@@ -54,7 +54,9 @@ The rule is: **code when the answer is known, a small model for a simple choice,
 
 All open fields of a page go in one request, and the answer comes back as a list of field and value. If one of them needs writing, the larger model takes the whole request. Splitting it would save little and add a second thing that can fail.
 
-**Optional consents are the exception I chose.** For questions such as "may we contact you on WhatsApp?" the model judges whether a refusal could hurt the application. Its answer is shown to me before Submit. Before this, no model could touch such a field.
+**Changed on 2026-12-23:** one model answers the whole form now, also the right to work where I confirmed it, and it may agree to statements. See [decision 30](decisions.md#30-the-model-may-agree-the-owner-removes).
+
+**Optional consents were the first exception I chose.** For questions such as "may we contact you on WhatsApp?" the model judges whether a refusal could hurt the application. Its answer is shown to me before Submit. Before this, no model could touch such a field.
 
 ## How personal data stays private
 
