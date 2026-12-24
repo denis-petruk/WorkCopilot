@@ -1,130 +1,339 @@
-"""Fail-closed legal answers through fill_page (S34-03)."""
+"""The right to work: code answers from what the owner confirmed, else from where they live. No model is asked."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
-from job_automation.candidate.domain.models import ApplicationProfile, WorkAuthorization
-from job_automation.forms.domain.profile_answers import PostingContext
-from tests.support.forms_rig import _form, _Rig, _sync
+import pytest
+
+from job_automation.candidate.domain.models import ApplicationProfile, Candidate, Location
+from job_automation.forms.domain.fill import is_eeo, is_sensitive, may_ask
+from job_automation.forms.domain.page import FormField
+from job_automation.forms.domain.rules import PostingContext
+from tests.support.forms_rig import _authorization, _form, _Rig, _select, _sync, _values, confirmed_answer
 from tests.support.html_page import HtmlPage
+from tests.support.sample_data import build_candidate, sample_forms_candidate
 
 _YN = ("Yes", "No")
-_DESC = ("I will require sponsorship now or in the future", "I will not require sponsorship")
+AUTH, SPONSOR, WITHOUT, OWNER = "authorization", "sponsorship", "without_sponsorship", None
+
+_CASES = [
+    ("Are you legally authorized to work in Canada?", AUTH),
+    ("Are you legally authorized to work in Canada? *", AUTH),
+    ("Are you legally authorised to work in the United Kingdom?", AUTH),
+    ("Are you authorized to work in the United States?", AUTH),
+    ("Are you authorized to work lawfully in the U.S.?", AUTH),
+    ("Are you currently legally authorized to work in Canada?", AUTH),
+    ("Are you eligible to work in Canada?", AUTH),
+    ("Are you legally eligible to work in Canada? (Yes/No)", AUTH),
+    ("Are you legally entitled to work in Canada?", AUTH),
+    ("Are you legally able to work in Canada?", AUTH),
+    ("Are you legally permitted to work in the US?", AUTH),
+    ("Do you have the right to work in the UK?", AUTH),
+    ("Do you have the legal right to work in Canada?", AUTH),
+    ("Do you currently have authorization to work in Canada?", AUTH),
+    ("Can you legally work in Canada?", AUTH),
+    ("Legally authorized to work in Canada?", AUTH),
+    ("Are you legally authorized to work in the country in which this position is located?", AUTH),
+    ("Are you legally authorized to work?", AUTH),
+    ("Do you have the unrestricted right to work in the country where this role is located?*", WITHOUT),
+    ("Do you have unrestricted authorization to work in Canada?", WITHOUT),
+    ("Do you need, or will you need in the future, any immigration-related support or sponsorship from the Company in "
+     "order to begin or continue employment with the Company? This includes support (such as J-1), visa sponsorship "
+     "for employment (H-1B, or TN), and any EAD holders that will need longer term authorization. (required)",
+     SPONSOR),
+    ("Do you need any immigration-related support or sponsorship? This includes visas. Are you a citizen?", OWNER),
+    ("Will you now or in the future require sponsorship for an employment visa?", SPONSOR),
+    ("Will you now, or in the future, require sponsorship for employment visa status (e.g., H-1B visa status)?",
+     SPONSOR),
+    ("Will you now or in the future require visa sponsorship?", SPONSOR),
+    ("Do you now or will you in the future require sponsorship to work in the United States?", SPONSOR),
+    ("Do you currently or will you in the future require visa sponsorship?", SPONSOR),
+    ("Will you require visa sponsorship to work in Canada?", SPONSOR),
+    ("Will you, now or in the future, require employer sponsorship to work in Canada?", SPONSOR),
+    ("Do you require sponsorship?", SPONSOR),
+    ("Do you need visa sponsorship to work in Canada?", SPONSOR),
+    ("Will you require sponsorship in the future?", SPONSOR),
+    ("Would you require immigration sponsorship?", SPONSOR),
+    ("Do you require sponsorship for employment in Canada?", SPONSOR),
+    ("Will you require sponsorship for a work permit?", SPONSOR),
+    ("Will you require visa sponsorship to maintain work authorization in Canada?", SPONSOR),
+    ("Sponsorship requirement for employment in the US", SPONSOR),
+    ("Are you legally authorized to work in the country of this role?", AUTH),
+    ("Are you legally authorized to work in Canada without sponsorship?", WITHOUT),
+    ("Are you authorized to work in the United States without the need for sponsorship?", WITHOUT),
+    ("Can you work in Canada without visa sponsorship?", WITHOUT),
+    ("Are you eligible to work in Canada without requiring sponsorship now or in the future?", WITHOUT),
+    ("Are you authorized to work in the city/country where this position is located?", AUTH),
+    ("Are you currently eligible to work in the country(s) where the job is posted?", AUTH),
+    ("Do you have the right to work in the country for which you are applying?", AUTH),
+    ("Are you legally authorized to work in the country you are applying to?", AUTH),
+    ("Are you authorized to work in the country in which you are applying for a position?", AUTH),
+    ("Do you have the legal right to work in the country where you are applying to work?", AUTH),
+    ("Are you authorized to work in the stated location of this role?", AUTH),
+    ("Will you now or in the future require sponsorship to work in the country where you are applying?", SPONSOR),
+    ("Do you now, or will you in the future, require sponsorship for employment authorization in order to legally "
+     "work in the location associated with this job posting?", SPONSOR),
+    ("Do you now or in the future require immigration sponsorship for work authorization to work in this location?",
+     SPONSOR),
+    ("Will you require company sponsorship to retain or extend your work authorization in Canada?", SPONSOR),
+    ("Will you require sponsorship? (This information will not be used to judge your application.)", SPONSOR),
+    ("Are you authorized to work in the country where this role is located without restriction?", WITHOUT),
+    ("Are you authorized to work in the country listed for this role for any employer?", WITHOUT),
+    ("Are you authorized to work lawfully in Canada for any employer?", WITHOUT),
+    ("Are you eligible to work in this location (without sponsorship)?", WITHOUT),
+    ("Are you legally authorized to work in the country you reside?", AUTH),
+    ("Are you legally authorized to work in the country the job you are applying for is primarily located?", AUTH),
+    ("Are you currently legally authorized to work in the country in which this job is based (e.g. you are a citizen, "
+     "you have a visa, etc.)?", AUTH),
+    ("Do you now, or will you ever, require employment sponsorship to work in the country where this job is located?",
+     SPONSOR),
+    ("Will you now, or in the future, require sponsorship (i.e. H-1B visa, etc.) to legally work in the U.S.?",
+     SPONSOR),
+    ("Will you require our assistance with work authorization now or in the future?", SPONSOR),
+    ("Will you now or in the future require employer sponsorship or other employer assistance to obtain, extend, or "
+     "maintain authorization to work in the country in which you are applying for a position?", SPONSOR),
+    ("Will you now or in the future require <us> to commence (“sponsor”) an immigration case in order to employ you?",
+     SPONSOR),
+    ("Do you now or will you in the future require <us> to sponsor you for authorization to work in the country the "
+     "job you are applying for is primarily located?", SPONSOR),
+    ("Are you legally authorized to work in the country where you are applying (Canada or US)?", AUTH),
+    ("If you are not authorized to work in this location, what sponsorship would you require?", OWNER),
+    ("Will you require sponsorship for a visa to remain in your current location?", SPONSOR),
+    ("We cannot sponsor anyone. Will you require sponsorship to work in Canada?", SPONSOR),
+    ("Is there anything that would legally prevent you from working in Canada?", OWNER),
+    ("Are you legally restricted from working for a competitor in Canada?", OWNER),
+    ("Do you have any restrictions on your right to work in Canada?", OWNER),
+    ("Are you not authorized to work in Canada?", OWNER),
+    ("Do you currently hold a valid Canadian work visa?", OWNER),
+    ("Do you hold a valid work permit?", OWNER),
+    ("Are you on a visa?", OWNER),
+    ("Is your work authorization time-limited in Canada?", OWNER),
+    ("Are you currently working on a visa in Canada?", OWNER),
+    ("Do you need a work permit to work in Canada?", OWNER),
+    ("Do you require a work permit?", OWNER),
+    ("Do you legally reside in Canada?", OWNER),
+    ("Can you work in Canada without restriction?", WITHOUT),
+    ("Are you legally able to drive in Canada?", OWNER),
+    ("Is your right to work subject to any conditions?", OWNER),
+    ("Does your work permit expire within 12 months?", OWNER),
+    ("Work permit expiry date", OWNER),
+    ("Work authorization", AUTH),
+    ("What is your work authorization status in Canada?", OWNER),
+    ("Have you previously been sponsored for a visa?", OWNER),
+    ("Do you have unrestricted right to work in Canada, or do you need sponsorship?", OWNER),
+    ("Are you legally authorized to work in Canada and will you require sponsorship?", OWNER),
+    ("Are you a permanent resident or otherwise legally entitled to work?", OWNER),
+    ("Are you legally authorized to work in the US for any employer?", WITHOUT),
+    ("Are you authorized to work in Canada or the United States?", AUTH),
+    ("Are you currently employed by a visa sponsor?", OWNER),
+    ("Have you ever been refused a visa?", OWNER),
+    ("Please list your visa type", OWNER),
+    ("Are you related to a sponsor of the company?", OWNER),
+    ("Do you have legally binding obligations to your current employer?", OWNER),
+    ("Have you led executive sponsor relationships?", OWNER),
+    ("Does your current employer sponsor your visa?", OWNER),
+    ("Will you not require sponsorship?", OWNER),
+    ("I am legally authorized to work in Canada.", AUTH),
+]
 
 
-def _select(field_id: str, label: str, options: Sequence[str], *, req: bool = True) -> str:
-    opts = "".join(f'<option value="{o}">{o}</option>' for o in options)
-    return f'<label for="{field_id}">{label}</label><select id="{field_id}"{" required" if req else ""}>{opts}</select>'
+def _with(*entries: Any) -> Candidate:
+    facts = ApplicationProfile(work_authorizations=list(entries))
+    return build_candidate(sample_forms_candidate()).model_copy(update={"application_profile": facts})
 
 
-async def _values(page: HtmlPage) -> dict[str, str]:
-    return {f.id: f.value for f in (await page.snapshot()).fields}
+def _candidate(requires_sponsorship: bool | None) -> Candidate:
+    return _with(*(_authorization(code, True, requires_sponsorship) for code in ("CA", "US", "GB")))
 
 
-def _posting(country: str) -> PostingContext:
-    return PostingContext(employer="Acme", title="Engineer", country=country, source=None, summary="")
+def _allowed(
+    label: str, candidate: Candidate, posting: PostingContext, options: tuple[str, ...] = _YN, *others: str
+) -> list[str]:
+    """What code types as the answer; a model is never asked."""
+    field = FormField(id="f", label=label, kind="select", options=options, required=True)
+    assert not may_ask(field)
+    above = [FormField(id=other, label=other, kind="select", options=_YN) for other in others]
+    answer = confirmed_answer(field, candidate, posting, above)
+    return [answer] if answer else []
 
 
+@pytest.mark.parametrize(("label", "kind"), _CASES)
+def test_only_the_true_answer_is_typed_and_a_twisted_question_is_the_owners(label: str, kind: str | None) -> None:
+    for sponsorship in (False, True):
+        true = {AUTH: True, SPONSOR: sponsorship, WITHOUT: not sponsorship}.get(kind or "")
+        wanted = [] if kind is OWNER else ["Yes" if true else "No"]
+        assert _allowed(label, _candidate(sponsorship), PostingContext("X", "CA")) == wanted
+
+
+@pytest.mark.parametrize("label", [
+    "Are you authorized to work in the EU?", "Are you authorized to work in Canada or the United States?",
+    "Are you authorized to work here (CA)?",
+])  # fmt: skip
+def test_a_question_that_may_mean_two_countries_is_left_to_the_owner(label: str) -> None:
+    assert _allowed(label, _with(_authorization("CA", True, False)), PostingContext("Acme", "US")) == []
+
+
+def test_the_home_country_is_meant_when_the_form_asks_about_where_you_live() -> None:
+    person = _with(_authorization("CA", True, False))
+    info = person.personal_info.model_copy(update={"location": Location(city="Toronto", country="Canada")})
+    person = person.model_copy(update={"personal_info": info})
+    label = "Do you require visa sponsorship to work in your country of residence?"
+    assert _allowed(label, person, PostingContext("Acme", "DE")) == ["No"]
+
+
+def test_unset_sponsorship_is_never_answered() -> None:
+    for allowed in (True, False):
+        person = _with(_authorization("CA", allowed))
+        for label in ("Will you require sponsorship to work in Canada?", "Will you require sponsorship?"):
+            assert _allowed(label, person, PostingContext("Acme", "CA")) == []
+
+
+def test_a_right_an_older_version_suggested_does_not_count() -> None:
+    guess = _with(_authorization("US", True, False, source="resume_default"))  # they live in Canada
+    assert _allowed("Are you legally authorized to work in the US?", guess, PostingContext("Acme", "US")) == ["No"]
+
+
+@pytest.mark.parametrize(("authorized", "sponsorship", "answers"), [
+    (True, False, ["Yes"]), (True, True, ["No"]), (False, False, ["No"]), (True, None, []),
+])  # fmt: skip
+def test_authorized_without_sponsorship_combines_both_facts(
+    authorized: bool, sponsorship: bool | None, answers: list[str]
+) -> None:
+    person = _with(_authorization("CA", authorized, sponsorship))
+    for label in (
+        "Are you legally authorized to work in Canada without sponsorship?",
+        "Are you legally authorized to work without requiring sponsorship?",
+        "Do you have the unrestricted right to work in the country where this role is located?",
+    ):
+        assert _allowed(label, person, PostingContext("Acme", "CA")) == answers
+
+
+@pytest.mark.parametrize("label", [
+    "Are you a US citizen?", "Citizenship status", "What is your age group?", "What is your age?", "Religion",
+    "Religious affiliation", "Marital status", "Arbitration agreement", "National Insurance number",
+    "Tax identification number", "Tax ID", "Work authorization status", "Immigration status",
+    "Do you have work authorization in the US?", "I have read the privacy notice", "I certify the information is true",
+    "I certify that the information provided is true and complete", "I authorise a background check",
+    "I authorize Example Corp to run a background check", "Do you identify as transgender?",
+])  # fmt: skip
+def test_what_binds_the_owner_or_only_the_owner_knows_is_sensitive(label: str) -> None:
+    assert is_sensitive(label)
+
+
+@pytest.mark.parametrize("label", [
+    "Why us?", "Programming languages", "How did you hear about us?", "Message to the hiring team",
+    "Describe your experience with data management", "Please state why you want to join", "State/Province",
+    "Which state do you live in?", "Do you have any certifications?", "Are you willing to relocate?",
+    "Describe a project you built", "Tell us about your background", "Notice period (days)", "Website",
+    "Describe your experience as a citizen developer", "What page did you see this on?",
+])  # fmt: skip
+def test_ordinary_labels_stay_non_sensitive(label: str) -> None:
+    assert not is_sensitive(label)
+
+
+def test_pay_and_statements_are_not_answered_from_the_profile() -> None:
+    person = build_candidate(sample_forms_candidate())
+    for label in ("Please state your salary expectations", "Desired salary in this region",
+                  "Please state why you want to join", "I have read the privacy notice"):  # fmt: skip
+        field = FormField(id="f", label=label, required=True)
+        assert confirmed_answer(field, person, PostingContext("Acme", "CA")) is None
+    home = person.personal_info.location
+    state = FormField(id="f", label="State/Province", required=True)
+    assert home is not None and confirmed_answer(state, person, PostingContext("Acme", "CA")) == home.region
+
+
+_PAIR = (("s", "Do you require sponsorship?"), ("w", "Are you legally authorized to work in the country of this role?"))
+_ASKED = tuple(label for _, label in _PAIR)
+
+
+@pytest.mark.parametrize(("country", "confirmed", "values", "left"), [
+    ("US", [("CA", True, False)], {"s": "Yes", "w": "No"}, ()),  # not their country: no right, needs a sponsor
+    ("CA", [], {"s": "No", "w": "Yes"}, ()),  # nothing confirmed, but they live there
+    ("CA", [("CA", True, False)], {"s": "No", "w": "Yes"}, ()),
+    ("CA", [("CA", False, True)], {"s": "Yes", "w": "No"}, ()),  # what they confirmed wins over living there
+    ("CA", [("CA", True, None)], {"w": "Yes"}, _ASKED[:1]),
+])  # fmt: skip
 @_sync
-async def test_unauthorized_country_requires_sponsorship(tmp_path: Path) -> None:
-    """S34-03"""
-    rig = _Rig(tmp_path, posting=_posting("US"))
-    page = HtmlPage(
-        [
-            _form(
-                _select("s1", "Will you require sponsorship to work in the US?", _YN),
-                _select("s2", "Sponsorship requirement for employment in the US", _DESC),
-                _select("w1", "Are you authorized to work in the US?", _YN),
-            )
-        ]
-    )
-    route = await rig.service.fill_page(rig.job, page, rig.posting)
-    assert await _values(page) == {"s1": "Yes", "s2": _DESC[0], "w1": "No"}
-    assert route.route == "continue" and rig.llm.dispatched_calls == 0
+async def test_a_page_of_legal_questions_takes_only_what_the_profile_bears_out(
+    tmp_path: Path, country: str, confirmed: list[tuple[str, bool, bool | None]], values: dict[str, str],
+    left: tuple[str, ...],
+) -> None:
+    rig = _Rig(tmp_path, answers={"s": "Yes", "w": "Yes"})
+    rig.posted_in(country)
+    rig.confirm(*(_authorization(*entry) for entry in confirmed))
+    page = HtmlPage([_form(*(_select(key, label, _YN, blank="") for key, label in _PAIR), final=True)])
+    assert await rig.fill(page) == left
+    assert {k: v for k, v in (await _values(page)).items() if v} == values
+    assert rig.writer.requests == []
 
 
-@_sync
-async def test_authorized_country_no_sponsorship(tmp_path: Path) -> None:
-    """S34-03"""
-    rig = _Rig(tmp_path, posting=_posting("CA"))
-    page = HtmlPage(
-        [
-            _form(
-                _select("s1", "Do you require sponsorship?", _YN),
-                _select("w1", "Are you legally authorized to work?", _YN),
-            )
-        ]
-    )
-    await rig.service.fill_page(rig.job, page, rig.posting)
-    assert await _values(page) == {"s1": "No", "w1": "Yes"}
+@pytest.mark.parametrize(("label", "free", "sponsored"), [
+    ("Do you now, or will you in the future, require immigration sponsorship to work for Example Corp in Canada?",
+     ["No"], ["Yes"]),
+    ("Will you now or in the future require sponsorship to work at Example Corp Canada?", ["No"], ["Yes"]),
+    ("Will you now or in the future require visa sponsorship for employment at Example Corp?", ["No"], ["Yes"]),
+    ("Will you require Example Corp’s sponsorship to work in Canada?", ["No"], ["Yes"]),
+    ("Are you authorized to work lawfully in Canada for Example Corp?", ["Yes"], ["Yes"]),
+    ("Will you require sponsorship to work for Example Corp in the United Arab Emirates?", ["Yes"], ["Yes"]),
+    ("Will you require sponsorship to work for Example Corp in Canada or Germany?", [], ["Yes"]),
+])  # fmt: skip
+def test_a_question_that_names_the_employer_is_judged_like_any_other(
+    label: str, free: list[str], sponsored: list[str]
+) -> None:
+    posting = PostingContext("Example Corp", "CA")
+    assert _allowed(label, _candidate(False), posting) == free
+    assert _allowed(label, _candidate(True), posting) == sponsored
 
 
-@_sync
-async def test_ambiguous_sponsorship_options_fail_closed(tmp_path: Path) -> None:
-    """S34-03"""
-    rig = _Rig(tmp_path, posting=_posting("US"))
-    page = HtmlPage([_form(_select("s1", "Do you require sponsorship?", ("Option A", "Option B")))])
-    route = await rig.service.fill_page(rig.job, page, rig.posting)
-    assert page.filled == [] and rig.llm.dispatched_calls == 0
-    assert route.route == "skip" and route.reasons[0].startswith("ERROR:Do you require sponsorship?")
+def test_an_employer_named_after_a_country_does_not_change_the_country_asked_about() -> None:
+    label = "Are you authorized to work for Example Germany?"
+    assert _allowed(label, _candidate(False), PostingContext("Example Germany", "CA")) == ["Yes"]
 
 
-@_sync
-async def test_no_profile_parks_legal_fields(tmp_path: Path) -> None:
-    """S34-03"""
-    rig = _Rig(tmp_path, posting=_posting("US"))
-    rig.candidate = rig.candidate.model_copy(update={"application_profile": ApplicationProfile()})
-    page = HtmlPage(
-        [
-            _form(
-                _select("s1", "Do you require sponsorship?", _YN),
-                _select("w1", "Are you authorized to work in the US?", _YN),
-            )
-        ]
-    )
-    route = await rig.service.fill_page(rig.job, page, rig.posting)
-    assert page.filled == [] and rig.llm.dispatched_calls == 0
-    assert route.route == "park"
-    assert route.reasons == ("MISSING:Do you require sponsorship?", "MISSING:Are you authorized to work in the US?")
+@pytest.mark.parametrize("option", ["Yes, I hold a work permit", "Yes, as a citizen", "Yes, but only until June"])
+def test_an_option_that_says_more_than_the_owner_did_is_never_picked(option: str) -> None:
+    label = "Are you authorized to work in Canada?"
+    assert _allowed(label, _candidate(False), PostingContext("X", "CA"), (option, "No")) == []
 
 
-def _only(rig: _Rig, **facts: object) -> None:
-    entry = WorkAuthorization.model_validate(
-        {"country_code": "CA", "confirmed_at": datetime(2026, 12, 18, tzinfo=UTC), **facts}
-    )
-    rig.candidate = rig.candidate.model_copy(
-        update={"application_profile": ApplicationProfile(work_authorizations=[entry])}
-    )
+def test_an_option_that_promises_the_other_fact_needs_both_answers() -> None:
+    label, options = "Are you authorized to work in Canada?", ("Yes, for any employer", "Yes, with sponsorship", "No")
+    assert _allowed(label, _candidate(True), PostingContext("X", "CA"), options) == [options[1]]
+    assert _allowed(label, _candidate(False), PostingContext("X", "CA"), options) == [options[0]]
 
 
-@_sync
-async def test_resume_default_answers_countryless_labels_from_posting_country(tmp_path: Path) -> None:
-    """S44B-01"""
-    rig = _Rig(tmp_path, posting=_posting("CA"))
-    _only(rig, authorized=True, requires_sponsorship=False, source="resume_default")
-    page = HtmlPage(
-        [
-            _form(
-                _select("s1", "Will you now or in the future require sponsorship?", _YN),
-                _select("w1", "Are you legally authorized to work in the country where this job is located?", _YN),
-            )
-        ]
-    )
-    route = await rig.service.fill_page(rig.job, page, rig.posting)
-    assert await _values(page) == {"s1": "No", "w1": "Yes"}
-    assert route.route == "continue" and rig.llm.dispatched_calls == 0
+@pytest.mark.parametrize(("other", "expected"), [
+    ("Are you legally authorized to work in the US?", ["Yes"]), ("Are you authorized to work in Canada?", ["No"]),
+    ("Are you authorized to work for Example US?", ["No"]),
+])  # fmt: skip
+def test_an_open_question_means_the_country_the_question_before_it_named(other: str, expected: list[str]) -> None:
+    """Live: a Vancouver job used the form of its US jobs: "No" from the Canadian answer would be false there."""
+    person, posting = _with(_authorization("CA", True, False)), PostingContext("Example US", "CA")
+    label = "Will you now or in the future require sponsorship for work authorization?"
+    assert _allowed(label, person, posting, _YN, other) == expected
+    assert _allowed("Do you require sponsorship to work in Canada?", person, posting, _YN, other) == ["No"]
 
 
-@_sync
-async def test_unauthorized_override_answers_negative(tmp_path: Path) -> None:
-    """S44B-02"""
-    rig = _Rig(tmp_path, posting=_posting("CA"))
-    _only(rig, authorized=False, requires_sponsorship=True)
-    # A label naming no country reaches the posting-country resolver, which once answered "Yes" for any entry.
-    page = HtmlPage([_form(_select("w1", "Are you legally authorized to work in the country of this role?", _YN))])
-    await rig.service.fill_page(rig.job, page, rig.posting)
-    assert await _values(page) == {"w1": "No"}
-    assert rig.llm.dispatched_calls == 0
+_AFFIRM_STYLE = ("He/him/his", "She/her/hers", "They/them/theirs", "My pronouns are not listed", "I prefer not to say",
+                 "I prefer to self describe")  # fmt: skip
+
+
+@pytest.mark.parametrize(("options", "expected"), [
+    (_AFFIRM_STYLE, "I prefer not to say"), (("He / Him", "She / Her"), None), ((), None),
+])  # fmt: skip
+def test_pronouns_are_never_guessed(options: tuple[str, ...], expected: str | None) -> None:
+    field = FormField(id="p", label="Pronouns\n", kind="select" if options else "text", options=options, required=True)
+    candidate = build_candidate(sample_forms_candidate())
+    assert confirmed_answer(field, candidate, PostingContext("X", "CA")) == expected
+
+
+@pytest.mark.parametrize(("label", "options"), [
+    ("Gender", ("Woman", "Man", "Decline to answer")),
+    ("Which categories describe you?", ("Hispanic or Latino", "I prefer not to say")),
+])  # fmt: skip
+def test_eeo_is_declined_even_when_only_the_options_name_it(label: str, options: tuple[str, ...]) -> None:
+    field = FormField(id="q", label=label, kind="select", options=options, required=True)
+    assert is_eeo(field) and not may_ask(field)
+    assert confirmed_answer(field, build_candidate(sample_forms_candidate()), PostingContext("X", "CA")) == options[-1]

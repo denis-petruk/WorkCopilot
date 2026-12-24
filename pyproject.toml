@@ -3,65 +3,58 @@ requires = ["setuptools>=69", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "mcp-job-automation"
+name = "workcopilot"
 version = "0.1.0"
-description = "Local-first AI job automation agent built with a domain-first hexagonal modular monolith, Ollama structured outputs, and Patchright."
+description = "WorkCopilot: a local job application assistant that writes from confirmed facts and leaves Submit to you."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
 authors = [{ name = "Denis Petruk" }]
 keywords = [
-    "ai-agents",
-    "clean-architecture",
-    "job-automation",
-    "langchain",
-    "local-llm",
-    "ollama",
+    "greenhouse",
+    "hexagonal-architecture",
+    "human-in-the-loop",
+    "job-application",
+    "langgraph",
+    "llm-evaluation",
+    "nvidia",
     "patchright",
+    "privacy",
     "pydantic",
 ]
 classifiers = [
-    "Development Status :: Developing Step-by-Step",
+    "Development Status :: 3 - Alpha",
+    "Environment :: Web Environment",
     "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Typing :: Typed",
 ]
 
 dependencies = [
-    "langchain-ollama>=1.1.0,<2.0",
     "reportlab>=4",
     "pypdf>=4",
     "python-dotenv>=1,<2",
-    "pandas>=3.1.1,<4.0",
     "pydantic>=2.14.3,<3.0",
     "pydantic-settings>=2.6,<3",
     "pycountry>=24.6.1,<26",
-    "python-docx>=1.1,<2",
     "keyring>=25,<26",
     "patchright>=1.50,<2.0",
     "httpx>=0.29,<1.0",
     "langgraph>=1.0,<2",
-    "langgraph-checkpoint-sqlite>=3.2,<4",
 ]
 
 [project.optional-dependencies]
-nvidia-benchmark = ["langchain-nvidia-ai-endpoints==1.5.0"]
 test = [
     "pytest>=8,<10",
     "ruff>=0.9,<1.0",
     "mypy==1.20.2",
-]
-browser = [
-    "patchright>=1.50,<2.0",
-]
-dev = [
-    "pytest>=8,<10",
-    "ruff>=0.9,<1.0",
-    "patchright>=1.50,<2.0",
 ]
 
 
@@ -73,6 +66,7 @@ where = ["src"]
 include = ["job_automation*"]
 
 [tool.setuptools.package-data]
+"job_automation.entrypoints" = ["web_assets/*"]
 "job_automation.infrastructure.llm" = ["resume_few_shot.json"]
 "job_automation.infrastructure.search" = ["greenhouse_boards.txt"]
 "job_automation.infrastructure.storage" = ["migrations/*.sql"]
@@ -104,12 +98,11 @@ show_error_codes = true
 enable_error_code = ["ignore-without-code"]
 mypy_path = "$MYPY_CONFIG_FILE_DIR/src"
 
+[[tool.mypy.overrides]]
+module = ["reportlab.*"]  # reportlab ships no stubs
+ignore_missing_imports = true
+
 [tool.pydantic-mypy]
 init_typed = true
 init_forbid_extra = true
 warn_required_dynamic_aliases = true
-
-[[tool.mypy.overrides]]
-module = "pandas"
-ignore_missing_imports = true
-

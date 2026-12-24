@@ -1,0 +1,15 @@
+AI Developer
+Thistledown Energy | Remote - Canada
+
+What you will be doing
+- Build internal assistants for field technicians
+- Keep them observable and safe
+
+You should have
+- LangGraph or LangChain
+- Python
+- Docker
+- 2+ years of software development
+
+Benefits
+Health and dental.

@@ -1,308 +1,115 @@
-"""One combined draft per advancing posting, targeted revision, and the review pause before handoff."""
+"""Writes one résumé and letter per job: one draft, the truth check, at most one rewrite of the letter."""
 
 from __future__ import annotations
 
-import hashlib
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date
-from typing import Final, Literal
 
 from job_automation.candidate.domain.models import Candidate
-from job_automation.jobs.domain.models import DomainModel, Job, JobRequirements, Route
-from job_automation.shared.llm import LLMError
+from job_automation.jobs.domain.models import Job
+from job_automation.shared.llm import LLMError, LLMUnavailable
 from job_automation.tailoring.domain.documents import (
+    LETTER_FACTS,
     LETTER_WORDS,
-    RESUME_RENDERER_VERSION,
-    TAILORING_VERSION,
-    BulletDrop,
-    CredentialStatus,
+    MAX_BULLETS,
     Document,
     DocumentPair,
-    Draft,
-    GateOutcome,
-    GateResult,
-    Grounding,
     ResumeParts,
     TailoringError,
     TailoringFacts,
-    WriterRaw,
-    brief_words,
-    check,
-    context_block,
-    count_dropped_bullets,
-    cross_check,
-    drop_unsupported,
-    gate_feedback,
-    ground_bullets,
-    grounding_entities,
-    hard_flags,
-    letter_delta_feedback,
-    posting_brief,
-    profile_text,
-    relevance_words,
+    plain,
     render_resume,
+)
+from job_automation.tailoring.domain.evidence import (
+    Fact,
+    content_words,
+    context_block,
+    credential_status,
+    posting_text,
     requirement_terms,
     select_evidence,
-    tools_in,
-    writer_prose,
+    writer_facts,
 )
-from job_automation.tailoring.ports import DocumentRepositoryPort, Kind, TailoringPort, TailorInput
-
-MAX_REVISIONS = 3
-_DIGEST_VERSION: Final = TAILORING_VERSION
-_DRAFT_REVISION: Final = 1  # a draft that no automatic or user revision has replaced yet
-
-
-def _feedback(kind: Kind, document: Document) -> str:
-    """Targeted revision text: a letter_length flag names the word delta; every other hard flag its template."""
-    lines = []
-    for flag in hard_flags(document.flags):
-        if flag == "letter_length" and kind == "letter":
-            lines.append(letter_delta_feedback(len(document.text.split()), LETTER_WORDS[0], LETTER_WORDS[1]))
-        else:
-            lines.append(gate_feedback((flag,)))
-    return "\n".join(lines)
-
-
-def _plain(value: DomainModel) -> Mapping[str, object]:
-    """JSON-plain mapping of a model result as returned (writer_raw.json)."""
-    return value.model_dump(mode="json")
+from job_automation.tailoring.domain.truth import (
+    Grounding,
+    check_bullets,
+    check_prose,
+    first_person,
+    grounding,
+    letter_text,
+)
+from job_automation.tailoring.ports import TailoringPort, TailorInput
 
 
 @dataclass(frozen=True, slots=True)
-class Decision:
-    action: Literal["approve", "revise"]
-    kind: Kind = "letter"
-    feedback: str = ""
+class _Work:
+    """One job prepared for writing: what the model sees, and what its answer is checked against."""
+
+    job: Job
+    request: TailorInput
+    evidence: TailoringFacts
+    facts: tuple[Fact, ...]
+    known: Grounding
 
 
-@dataclass(frozen=True, slots=True)
-class Delivery:
-    pair: DocumentPair
-    status: Literal["handed_off", "revision_limit"]
-
-
+@dataclass(kw_only=True, eq=False)
 class TailoringService:
-    def __init__(
-        self,
-        *,
-        port: TailoringPort,
-        repository: DocumentRepositoryPort,
-        candidate: Callable[[], Candidate | None],
-        today: Callable[[], date] = date.today,
-        term_expander: Callable[[Candidate, Sequence[str]], tuple[str, ...]] | None = None,
-        term_kin: Callable[[Iterable[str]], Mapping[str, frozenset[str]]] | None = None,
-    ) -> None:
-        self.term_expander = term_expander
-        self.term_kin = term_kin
-        self.port = port
-        self.repository = repository
-        self.candidate = candidate
-        self.today = today
+    port: TailoringPort
+    candidate: Callable[[], Candidate | None]
+    today: Callable[[], date] = date.today
 
-    def _input(self, job: Job) -> tuple[TailorInput, str]:
-        found = self.candidate()
-        if found is None or job.requirements is None or job.description is None:
+    def prepare(self, job: Job) -> _Work:
+        profile = self.candidate()
+        if profile is None:
             raise TailoringError("tailoring:missing_inputs")
-        terms = requirement_terms(job.requirements.requirements)
-        reqs = job.requirements.requirements
-        extra = self.term_expander(found, terms) if self.term_expander else ()
-        evidence = select_evidence(found, (*relevance_words(reqs), *extra))
-        brief = evidence.model_brief(
-            posting_brief(job, reqs), terms=frozenset((*terms, *extra)), words=brief_words(job, reqs)
-        )
-        today = self.today()
-        creds = evidence.credential_status(today)
-        loc = found.personal_info.location
-        place = ", ".join(p for p in ((loc.city, loc.region) if loc else ()) if p) or None
+        wanted = content_words((*requirement_terms(job.asks), *job.asks.requirements, *job.asks.duties))
+        evidence = select_evidence(profile, wanted, self.today())
+        text, facts = writer_facts(evidence)
+        credentials = credential_status(profile, self.today())
         request = TailorInput(
-            job_id=job.job_id, title=job.posting.title, company=job.posting.company,
-            description=job.description.text, terms=terms, evidence=evidence, brief=brief,
-            context=context_block(today, creds, location=place),
-            grounding=self._grounding(job, found, evidence, reqs, creds, today),
+            posting=posting_text(job), facts=text, context=context_block(self.today(), credentials),
         )  # fmt: skip
-        payload = request.model_dump_json(exclude={"context"}) + repr(creds)
-        return request, f"{_DIGEST_VERSION}|{RESUME_RENDERER_VERSION}|" + payload
+        return _Work(job, request, evidence, facts, grounding(evidence, credentials))
 
-    def _grounding(
-        self,
-        job: Job,
-        found: Candidate,
-        evidence: TailoringFacts,
-        reqs: JobRequirements,
-        creds: tuple[CredentialStatus, ...],
-        today: date | None = None,
-    ) -> Grounding:
-        terms = frozenset(requirement_terms(reqs))
-        profile = profile_text(found)
-        names = (*(s.name for s in found.skills), *terms, *tools_in(evidence.full_text() + "\n" + profile, terms))
-        kin = self.term_kin(names) if self.term_kin else {}
-        employers, positions, projects = grounding_entities(found)
-        assert job.description is not None  # _input raises tailoring:missing_inputs first
-        return Grounding(
-            allowed=evidence.full_text() + "\n" + profile,
-            terms=terms,
-            exempt=(job.posting.company, job.posting.title),
-            expected=creds,
-            company=job.posting.company,
-            kin=kin,
-            employers=employers,
-            positions=positions,
-            projects=projects,
-            posting=job.description.text,
-            today=today,
+    def _letter(self, work: _Work, answer: str, *, last: bool = False) -> tuple[Document, str]:
+        """The checked letter, and what to tell the writer when it has to be written again. The ``last`` attempt may be
+        short: what is there is true, and the owner still reads it."""
+        checked = check_prose(answer, work.known, voice=first_person)
+        text = letter_text(checked, title=work.job.posting.title, company=work.job.posting.company)
+        (low, high), count = LETTER_WORDS, len(text.split())
+        enough = checked.backed >= LETTER_FACTS and checked.named and (last or count >= low)
+        flags = () if enough and count <= high else ("letter_length",)
+        feedback = (
+            f"The letter has {count} usable words and needs {low} to {high}, with at least {LETTER_FACTS} sentences "
+            "that each retell a fact, one of them naming its employer or project.",
+            *(("Removed, because untrue or unproven:", *checked.removed) if checked.removed else ()),
         )
+        return Document(text=text, flags=flags), "\n".join(feedback)
 
-    @staticmethod
-    def _with_consistency(pair: DocumentPair) -> DocumentPair:
-        """Recompute letter/résumé consistency from the final résumé text (D12); a stale flag is cleared."""
-        kept = tuple(f for f in pair.letter.flags if f != "letter_resume_mismatch")
-        flags = tuple(dict.fromkeys((*kept, *cross_check(pair.letter.text, pair.resume.text))))
-        letter = pair.letter.model_copy(update={"flags": flags})
-        return pair.model_copy(update={"letter": letter})
+    def _resume(self, work: _Work, answer: ResumeParts) -> Document:
+        """The checked résumé. A job without one usable line shows the person's own lines, and the review says so."""
+        checked = check_bullets(answer, work.facts, len(work.evidence.positions), work.known)
+        lines = [
+            own or tuple(map(plain, position.highlights[:MAX_BULLETS]))
+            for own, position in zip(checked.lines, work.evidence.positions, strict=True)
+        ]
+        summary = [s for p in check_prose(answer.summary, work.known).lines for s in p][:2]
+        flags = [flag for flag, on in (("bullet_dropped", checked.removed), ("own_words", () in checked.lines)) if on]
+        return Document(text=render_resume(work.evidence, " ".join(summary), lines), flags=tuple(flags))
 
-    @staticmethod
-    def _bullet_meta(request: TailorInput) -> Callable[[object], Mapping[str, int]]:
-        """Post-response count of bullets the grounding rule will drop, for the writer trace record."""
-
-        def meta(result: object) -> Mapping[str, int]:
-            parts = result.resume if isinstance(result, Draft) else result
-            if not isinstance(parts, ResumeParts) or request.grounding is None:
-                return {}
-            return {
-                "bullets_dropped": count_dropped_bullets(parts, request.brief, request.evidence, request.grounding)
-            }
-
-        return meta
-
-    @staticmethod
-    def _required(request: TailorInput) -> Grounding:
-        if request.grounding is None:
-            raise TailoringError("tailoring:no_grounding")
-        return request.grounding
-
-    def _document(
-        self, request: TailorInput, kind: Kind, text: str, revision: int, kept: tuple[str, ...] = ()
-    ) -> Document:
-        flags = tuple(dict.fromkeys((*kept, *check(text, kind=kind, grounding=self._required(request)))))
-        return Document(kind=kind, revision=revision, text=text, flags=flags)
-
-    def _resume(self, request: TailorInput, parts: ResumeParts, revision: int) -> tuple[Document, tuple[str, ...]]:
-        """The résumé document plus every grounding reason (one per drop; the document's flags are deduplicated)."""
-        grounded, kept = ground_bullets(parts, request.brief, request.evidence, self._required(request))
-        return self._document(request, "resume", render_resume(request.evidence, grounded), revision, kept), kept
-
-    def _letter(self, request: TailorInput, text: str, revision: int) -> Document:
-        cleaned, kept = drop_unsupported(writer_prose(text).strip(), self._required(request))
-        return self._document(request, "letter", cleaned, revision, kept)
-
-    async def _draft(self, job: Job) -> tuple[DocumentPair, WriterRaw | None, int]:
-        """The pair for unchanged inputs is reused (raw is None); otherwise one draft call. Also facts_dropped."""
-        request, payload = self._input(job)
-        dropped = request.brief.facts_dropped if request.brief is not None else 0
-        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-        stored = self.repository.latest(job.job_id)
-        if stored is not None and stored[1] == digest:
-            return self._with_consistency(stored[0]), None, dropped
-        draft = await self.port.draft(request, result_meta=self._bullet_meta(request))
-        resume, reasons = self._resume(request, draft.resume, _DRAFT_REVISION)
-        letter = self._letter(request, draft.letter, _DRAFT_REVISION)
-        self.repository.save(job.job_id, (resume, letter), digest)
-        drops = tuple(
-            BulletDrop(position="", index=i, reason="bullet_dropped" if r == "bullet_dropped" else "position_fallback")
-            for i, r in enumerate(r for r in reasons if r in ("bullet_dropped", "position_fallback"))
-        )
-        raw = WriterRaw(draft=_plain(draft), revision=None, bullet_drops=drops)
-        return self._with_consistency(DocumentPair(job_id=job.job_id, resume=resume, letter=letter)), raw, dropped
-
-    async def tailor(self, job: Job, route: Route) -> DocumentPair | None:
-        """Zero calls unless the route is ``advance``; a pair for unchanged inputs is reused."""
-        if route != "advance":
-            return None
-        return (await self._draft(job))[0]
-
-    async def gated(self, job: Job) -> GateResult:
-        """A10-R30: one targeted revision for hard flags; a hard flag that survives parks the posting."""
-        pair, raw, dropped = await self._draft(job)
-        hard = hard_flags((*pair.resume.flags, *pair.letter.flags))
-        if not hard:
-            return self._result(pair, "passed", (), 0, raw, dropped)
-        fresh = pair.resume.revision == _DRAFT_REVISION and pair.letter.revision == _DRAFT_REVISION
-        if not fresh:
-            return self._result(pair, "parked", hard, 0, raw, dropped)
-        kind: Kind = "letter" if hard_flags(pair.letter.flags) else "resume"
-        target = pair.letter if kind == "letter" else pair.resume
-        try:
-            pair, revision = await self._revise(job, kind, _feedback(kind, target))
-        except (TailoringError, LLMError):
-            return self._result(pair, "parked", hard, 1, raw, dropped)
-        if raw is not None:
-            raw = replace(raw, revision=revision)
-        left = hard_flags((*pair.resume.flags, *pair.letter.flags))
-        return self._result(pair, "parked" if left else "revised", left, 1, raw, dropped)
-
-    @staticmethod
-    def _result(
-        pair: DocumentPair,
-        outcome: GateOutcome,
-        hard: tuple[str, ...],
-        calls: int,
-        raw: WriterRaw | None,
-        facts_dropped: int,
-    ) -> GateResult:
-        return GateResult(
-            pair=pair, outcome=outcome, resume_flags=pair.resume.flags, letter_flags=pair.letter.flags,
-            hard=hard, gate_calls=calls, raw=raw, facts_dropped=facts_dropped,
-        )  # fmt: skip
-
-    async def revise(self, job: Job, kind: Kind, feedback: str) -> DocumentPair:
-        """One call: replace only the flagged document; the other keeps its exact bytes and revision."""
-        return (await self._revise(job, kind, feedback))[0]
-
-    async def _revise(self, job: Job, kind: Kind, feedback: str) -> tuple[DocumentPair, Mapping[str, object]]:
-        stored = self.repository.latest(job.job_id)
-        if stored is None:
-            raise TailoringError("tailoring:no_documents")
-        pair, digest = stored
-        request, _ = self._input(job)
-        current = pair.resume if kind == "resume" else pair.letter
-        hook = self._bullet_meta(request) if kind == "resume" else None
-        result = await self.port.revise(request, kind, current.text, feedback, result_meta=hook)
-        raw: Mapping[str, object]
-        if kind == "resume" and isinstance(result, ResumeParts):
-            replaced, _ = self._resume(request, result, current.revision + 1)
-            raw = _plain(result)
-        elif kind == "letter" and isinstance(result, str):
-            replaced = self._letter(request, result, current.revision + 1)
-            raw = {"letter": result}
-        else:
-            raise TailoringError("tailoring:invalid_revision")
-        self.repository.save(job.job_id, (replaced,), digest)
-        return self._with_consistency(pair.model_copy(update={kind: replaced})), raw
-
-    async def deliver(
-        self,
-        items: Iterable[tuple[Job, Route]],
-        review: Callable[[DocumentPair], Awaitable[Decision]],
-        handoff: Callable[[DocumentPair], None],
-    ) -> list[Delivery]:
-        """Sequential: with review on, the next posting does not start until this one is approved or capped."""
-        outcomes: list[Delivery] = []
-        for job, route in items:
-            pair = await self.tailor(job, route)
-            if pair is None:
-                continue
-            approved = False
-            reviewing = self.repository.document_review()
-            for attempt in range(MAX_REVISIONS + 1):
-                decision = await review(pair) if reviewing else Decision("approve")
-                if decision.action == "approve":
-                    approved = True
-                    break
-                if attempt < MAX_REVISIONS:
-                    pair = await self.revise(job, decision.kind, decision.feedback)
-            if approved:
-                handoff(pair)
-            outcomes.append(Delivery(pair, "handed_off" if approved else "revision_limit"))
-        return outcomes
+    async def gated(self, job: Job) -> DocumentPair:
+        """One draft; a letter that fails its check is written once more. Still failing means the job is skipped."""
+        work = self.prepare(job)
+        draft = await self.port.draft(work.request)
+        resume = self._resume(work, draft.resume)
+        letter, feedback = self._letter(work, draft.letter)
+        if letter.flags:
+            try:
+                again = await self.port.rewrite_letter(work.request, letter.text, feedback)
+                letter, _ = self._letter(work, again, last=True)
+            except LLMUnavailable:
+                raise  # an outage is not this posting's fault
+            except LLMError:
+                pass  # no usable answer: the letter keeps its flag and the job is skipped
+        return DocumentPair(resume=resume, letter=letter)

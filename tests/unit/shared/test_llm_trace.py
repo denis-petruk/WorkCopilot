@@ -1,50 +1,68 @@
-"""LLM trace schema registry."""
+"""What a model trace row holds: ids, counts, timing and token use, never text from a request or an answer."""
 
 from __future__ import annotations
 
+import asyncio
+import json
+
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel
 
-from job_automation.shared import llm_trace
-from job_automation.shared.llm_trace import Identity, RequestedOptions
+from job_automation.shared.llm import (
+    LLMMessage,
+    LLMRequest,
+    LLMResult,
+)
+from job_automation.shared.llm_trace import TracingLLMPort, run_trace, run_trace_fields
 
-
-def _identity(schema_id: str, prompt_id: str) -> Identity:
-    return Identity(
-        model_role="MODEL_EXTRACT",
-        requested_model="qwen3:8b",
-        prompt_id=prompt_id,  # type: ignore[arg-type]
-        schema_id=schema_id,  # type: ignore[arg-type]
-        requested_options=RequestedOptions(),
-    )
+_SECRET = "SYNTHETIC-PRIVATE-TEXT"
 
 
-def test_llm_trace_accepts_jobmodel() -> None:
-    schema_id, prompt_id = llm_trace._SCHEMA_PROMPTS["JobModel"]
-    assert (schema_id, prompt_id) == ("JobModel", "jobs.extract_requirements")
-    assert _identity(schema_id, prompt_id).schema_id == "JobModel"
+class _Out(BaseModel):
+    value: str = _SECRET
 
 
-def test_llm_trace_unknown_schema_is_unregistered() -> None:
-    assert "NoSuchSchema" not in llm_trace._SCHEMA_PROMPTS
-    assert _identity("unregistered", "unregistered").schema_id == "unregistered"
-    with pytest.raises(ValidationError):
-        _identity("NoSuchSchema", "unregistered")
+class _Port:
+    error: Exception | None = None
+
+    async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
+        if self.error:
+            raise self.error
+        return LLMResult(
+            parsed=_Out(),
+            prompt_tokens=50, completion_tokens=20,
+        )
 
 
-def test_inference_metrics_count_fields_are_nonnegative_ints() -> None:
-    fields = (
-        "requirements_n",
-        "duties_n",
-        "unverified_dropped",
-        "duties_capped",
-        "qualification_dropped",
-        "non_skill_n",
-        "generic_dropped",
-        "domain_moved",
-        "preferred_moved",
-    )
-    metrics = llm_trace.InferenceMetrics(**dict.fromkeys(fields, 2))
-    assert all(getattr(metrics, name) == 2 for name in fields)
-    with pytest.raises(ValidationError):
-        llm_trace.InferenceMetrics(duties_capped=-1)
+def _request() -> LLMRequest:
+    return LLMRequest(
+        model_role="MODEL_WRITER",
+        max_tokens=100, timeout_s=1.0, prompt_version="v1",
+        messages=(LLMMessage(role="user", content=_SECRET),),
+    )  # fmt: skip
+
+
+def test_each_call_leaves_one_row_without_any_request_or_answer_text() -> None:
+    rows: list[dict[str, object]] = []
+    inner = _Port()
+    port = TracingLLMPort(inner, rows.append, workflow="tailoring", role="MODEL_WRITER", model="configured-model")
+
+    asyncio.run(port.invoke(_request(), _Out))
+    inner.error = RuntimeError(_SECRET)
+    with pytest.raises(RuntimeError):
+        asyncio.run(port.invoke(_request(), _Out))
+
+    assert _SECRET not in json.dumps(rows)
+    done, failed = rows
+    assert (done["event"], done["model"], done["prompt_version"]) == (
+        "call.completed", "configured-model", "v1",
+    )  # fmt: skip
+    assert (done["prompt_tokens"], done["completion_tokens"]) == (50, 20)
+    assert isinstance(done["elapsed_ms"], float)
+    assert (failed["event"], failed["error"]) == ("call.failed", "RuntimeError")
+
+
+def test_the_step_and_run_reach_every_row_written_inside_it() -> None:
+    with run_trace("match", "run-1"):
+        assert run_trace_fields() == {"node": "match", "run_id": "run-1"}
+    assert run_trace_fields() == {}

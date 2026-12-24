@@ -1,0 +1,16 @@
+Python Engineer
+Marrow Lane Clinics | Ottawa, ON
+
+The work
+We are replacing spreadsheets that our schedulers keep by hand.
+
+Minimum qualifications
+- Python in a production setting
+- PostgreSQL
+- Automated testing with pytest
+
+Good to have
+- React
+
+Benefits
+Health and dental.

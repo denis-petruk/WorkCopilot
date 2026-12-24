@@ -1,146 +1,172 @@
-"""Deterministic field answers from confirmed facts, answer validation and the page route."""
+"""What a form question asks: who may answer it, and what is still empty."""
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from typing import Literal
+from collections.abc import Collection, Mapping, Sequence
 
-import pycountry
-
-from job_automation.candidate.domain.models import Candidate, WorkAuthorization
-from job_automation.forms.domain.page import FormField, PageSnapshot
+from job_automation.candidate.domain.models import Candidate
+from job_automation.forms.domain.page import FormField
 from job_automation.jobs.domain.policies import normalize_label
+from job_automation.shared.countries import NAMES
+from job_automation.shared.egress import has_placeholder
 
-_HARD = re.compile(
-    r"\b(ssn|social security|social insurance|sin number|date of birth|birth ?date|dob|passport|national id|"
-    r"driver'?s? licen[cs]e|criminal|convict\w*|credit|drug|clearance|sin|ssn|social insurance number|"
-    r"government[- ]?(issued )?id|gov\.? ?id|security clearance)\b"
+_HARD = re.compile(  # identifiers and vetting: never answered and never sent to a model
+    r"\b(ssn|sin|sin number|social security|social insurance(?: number)?|date of birth|birth ?date|dob|passport|"
+    r"national id|national insurance|ni number|itin|tin|driver'?s? licen[cs]e|government[- ]?(issued )?id|"
+    r"gov\.? ?id|tax(payer)?[- ]?(id|identification|file)( number)?|criminal|convict\w*|credit|drug|clearances?|"
+    r"cleared)\b"
 )
-_EEO = re.compile(r"\b(gender|sex|race|ethnic\w*|veteran|disabilit\w*|hispanic|sexual orientation)\b")
-_PRONOUN = re.compile(r"\bpronouns?\b")  # sensitive like EEO, but the resolver owns the answer (D6)
-_AUTH = re.compile(r"authori[sz]ed|legally|eligible to work|right to work|work permit")
-_SPONSOR = re.compile(r"sponsor|visa")
-_CONSENT = re.compile(r"\b(consent|agree|acknowledge|privacy|terms)\b")
-# A person's name: only the confirmed profile answers it; a model would invent one (live "Preferred Name").
-_PERSON_NAME = re.compile(
-    r"\b(preferred|full|legal|first|last|middle|given|family|your|candidate'?s?|applicant'?s?) (first )?names?\b|"
-    r"\bsurname\b|\bnick ?names?\b|"
-    r"\bname pronunciation\b|^names?\W*$"
+_EEO = re.compile(  # declined, never answered; a question may hide the topic that its options name
+    r"\b(gender|sex|race|ethnic\w*|veteran|disabilit\w*|hispanic|sexual orientation|transgender|(?:2s)?lgbt\w*|"
+    r"(?:person|people) of colou?r|pronouns?|first[- ]gen\w*)\b|\bdo you identify\W*$"
 )
-_DECLINE = re.compile(r"decline|prefer not|do not wish|don'?t wish|not to (say|answer|disclose)")
-# A URL, email or @handle: the model never sees the candidate's links, so one it writes is invented (live "@example").
+_EEO_OPTION = re.compile(
+    r"\b(hispanic|latin[oax]|caucasian|african[- ]american|(?:south|east) asian|pacific islander|heterosexual|bisexual|"
+    r"non-?binary|cisgender|protected veteran|disabilit\w*)\b"
+)
+_LEGAL = re.compile(  # "able to work in Canada", not "able to work weekends"
+    r"authori[sz]ed to|legally|lawfully|(?:right|eligible|eligibility|entitled) to (?:legally |lawfully )?work|"
+    rf"(?:able|free) to work (?:for any|in (?:th(?:e|is) )?(?:country|usa?|u\.s|uk|"
+    rf"{'|'.join(NAMES.values()).casefold()})\b)|"
+    r"work rights|work permit|(?:work|employment) (?:authori[sz]ation|eligibility)|authori[sz]ation to work|"
+    r"sponsor|visa|immigration|without (?:any )?restriction"
+)
+# Statements the owner is bound by. A model may agree to them; they come first in the list to check.
+_BINDS = re.compile(
+    r"\b(?:certify|certifies|attest\w*|declare|i affirm|acknowledge\w*|agree\w*|consent\w*|arbitrat\w*|signature|"
+    r"e-?sign\w*|i (?:hereby |have )?(?:read|accept|understand|confirm|authori[sz]e)|do you confirm|privacy|policy|"
+    r"terms|processing of|recording|true and|accurate|truthful\w*)\b"
+)
+# The profile holds no answer to these, and told to leave them empty a model still made one up.
+_NO_FACT = re.compile(
+    r"\b(?:"
+    # legal status beyond the right to work, and what only the owner can tell an employer
+    r"i-?9|citizen(?:s|ship)?(?! developer)|nationalit\w*|(?:permanent )?residen(?:t|cy)|refugee|protected person|"
+    r"asylum|green card|itar|u\.?s\.? person|export controls?|controlled goods|opt(?![- ](?:in|out)\b)|cpt|"
+    r"h-?1b|(?:current|legal) status|"
+    r"immigration status|parrainage|migratorio|(?:which|what)\b.*\b(?:status|visa|permit)|refused|denied|"
+    r"(?:hold|have|need|require) an? (?:\w+ ){0,2}permit|(?:hold|have) an? (?:\w+ ){0,3}visa|"
+    r"(?:active|other|competing|pending|outstanding) (?:job )?offers?|gpa|grade point average|initials|"
+    r"start(?:ing)? month|month\b.*\bstart|"
+    r"contact (?:your|my) (?:former employer|references)|"
+    r"(?:current|last|previous|present|minimum) (?:base )?(?:salary|compensation|pay)(?! expect)|(?:hourly|day) rate|"
+    # crime, dismissal and reasons for leaving
+    r"crimes?|felony|arrest\w*|offen[cs]es?|police|charged with|bankrupt\w*|fired|dismissed|terminated|let go|laid off|"
+    r"(?:why|reasons?)\b.*\b(?:leav\w+|left|new role)|disciplinary|misconduct|"
+    # health, family, leave and military service
+    r"health|medical|illness|injur\w*|disab\w*|accommodations?|pregnan\w*|adhd|lift|children|care-?giver|"
+    r"(?:maternity|paternity|parental) leave|gaps?|career break|time off|military|armed forces|navy|army|"
+    # origin, age and beliefs
+    r"indigen\w*|minorit\w*|origin|home country|grew up|first language|from abroad|of age|working age|how old|born|"
+    r"(?:over|under|least) \d+(?! ?%| years (?:of (?!age)|over|full|prof))|"
+    r"\d+ (?:or older|years old)|age (?:group|range)|marital|religio\w*|politic\w*|"
+    r"languages?\b.*\b(?:speak\w*|spoken|fluent\w*)|(?:speak\w*|spoken|fluent\w*)\b.*\blanguages?"
+    r")\b|\$ ?\d(?!.*\bcomfortable)|^(?:start|end) date (?:month|year)\b|^age\b|your age\b"
+)
+EXAMPLE = re.compile(  # not the question itself
+    r"\((?:e\.?g|i\.e|for example|such as|including)[^)]*\)|\(for (?:the )?purposes.*"
+)
+# Answered by a rule of ours, not by a model.
+AGREEMENT = re.compile(
+    r"\bnon-?compete|\bnon-?solicit|\bpost-employment|\bemployment agreements?\b|\brestrictive covenant"
+)
+CONTACT_EMPLOYER = re.compile(r"\bcontact (?:your|my) (?:(?:current|present) )?(?:employer|manager|supervisor)\b")
+_STATEMENT = re.compile(r"^(?:by \w+ing\b|i (?:certify|hereby|acknowledge|understand|confirm)\b)")
+# A check that a person is applying, and how this application was written: the owner alone can say.
+_ABOUT_THE_APPLICANT = re.compile(
+    r"\bhuman being\b|\ba robot\b|\bown work\b|\b(?:i|you)\b[^.?]{0,20}\buse ai\b[^?]*\bappl|"
+    r"\b(?:without|written (?:by|with)|generated (?:by|with)) ai\b"
+)
+# Contacts, links and names the model was never shown, so it would invent them.
+_NOT_SHOWN = re.compile(
+    r"\b(?:(?:home|street|mailing|postal) address|address line|postal code|zip code|phone number|your e-?mail|"
+    r"e-?mail address|websites?|urls?|links?|portfolio|linkedin|github|twitter|"
+    r"(?:preferred|full|legal|first|last|middle|given|family|your|candidate'?s?|applicant'?s?) (?:first )?names?|"
+    r"surname|nick ?names?|name pronunciation)\b|^(?:names?|address)\W*$"
+)
+# A URL, email or @handle: the model never sees the candidate's links, so one it writes is invented.
 _CONTACT = re.compile(
     r"https?://[^\s<>\"']+|\bwww\.[^\s<>\"']+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+|(?<![\w.@])@\w{1,30}\b|"
     # scheme-less, lowercase only so "Node.js", "Next.js/React", "ASP.NET" stay prose: a common TLD, or any path
     r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|dev|me|ai|co|app|ca|xyz|tech|info|site|website|page|blog|online|link|us|uk)\b(?:/[^\s<>\"']*)?|"
     r"\b[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+/[^\s<>\"']*"  # letter-led labels: "3.13/3.12" is prose
 )
-_YES = ("yes", "true")
 MAX_ANSWER_CHARS = 2000
-Route = Literal["continue", "park", "skip"]
 
 
-@dataclass(frozen=True, slots=True)
-class PageRoute:
-    route: Route
-    reasons: tuple[str, ...] = ()
-    details: tuple[str, ...] = ()  # "<label>: <why>" per ERROR; page text, never sent to a model
+def is_legal_fact(label: str) -> bool:
+    """The right to work or sponsorship. Code answers these; a notice that only mentions the law is not one."""
+    text = normalize_label(label)
+    return bool(_LEGAL.search(text)) and not (_STATEMENT.search(text) and not re.search(r"to work\b|sponsor", text))
 
 
-HardPiiCategory = Literal["hard_pii"]
-
-
-def hard_pii_category(label: str) -> HardPiiCategory | None:
-    """hard_pii when the label names a hard identifier; never askable, never sent to a model."""
-    return "hard_pii" if _HARD.search(normalize_label(label)) else None
+def is_eeo(field: FormField) -> bool:
+    return bool(_EEO.search(normalize_label(field.label))) or any(
+        _EEO_OPTION.search(normalize_label(option)) for option in field.options
+    )
 
 
 def is_sensitive(label: str) -> bool:
-    """Hard identifiers, legal questions, EEO and consent: decided from confirmed facts only, never by a model."""
+    """What binds the owner or only the owner knows: listed first, and never taken from what a site filled in."""
     text = normalize_label(label)
-    return any(p.search(text) for p in (_HARD, _EEO, _PRONOUN, _AUTH, _SPONSOR, _CONSENT))
+    return any(p.search(text) for p in (_HARD, _EEO, _LEGAL, _BINDS, _NO_FACT, AGREEMENT, CONTACT_EMPLOYER))
 
 
-_sensitive = is_sensitive
+def may_send(field: FormField, employer: str = "") -> bool:
+    """Whether the question itself may reach a model. Only English is recognised well enough to tell.
+
+    The employer's name is no topic: "Example Health" asks nothing about health."""
+    text = normalize_label(without_employer(field.label, employer))
+    return bool(re.search(r"\w", text)) and not (
+        any(c.isalpha() and not c.isascii() for c in text.replace("é", "e"))
+        or is_eeo(field) or is_legal_fact(field.label)
+        or any(p.search(text) for p in (_HARD, _ABOUT_THE_APPLICANT))
+        or (not field.options and _NOT_SHOWN.search(text))  # with options nothing can be made up
+        or any(p.search(EXAMPLE.sub(" ", text)) for p in (_NO_FACT, AGREEMENT, CONTACT_EMPLOYER))
+        or any(_ABOUT_THE_APPLICANT.search(normalize_label(option)) for option in field.options)
+    )
 
 
-_ALIASES = {"US": ("US", "U.S.", "USA", "U.S.A."), "GB": ("UK", "U.K.")}  # bare codes like NO, IN, CA are words
+def without_employer(label: str, employer: str) -> str:
+    """The question with the employer's name as "<us>": a name may hold a country ("Example Canada") or any word."""
+    name = re.escape(employer.strip()) or r"(?!)"  # no name matches nothing
+    text = re.sub(rf"(?<!\w){name}['’]s?(?= sponsorship)", "employer", label)
+    return re.sub(rf"(?<!\w){name}(?!\w)", "<us>", text)
 
 
-def country_codes(label: str) -> list[str]:
-    """ISO codes of every country the question names, by name or an unambiguous alias."""
-    return [
-        c.alpha_2
-        for c in pycountry.countries
-        if re.search(rf"\b{re.escape(c.name)}\b", label, re.IGNORECASE)
-        or any(re.search(rf"(?<!\w){re.escape(a)}(?!\w)", label) for a in _ALIASES.get(c.alpha_2, ()))
-    ]
+def question_text(field: FormField) -> str:
+    """The question as the form words it, without the option of a radio button and the required mark."""
+    return (field.label.rpartition(" — ")[0] or field.label if field.group else field.label).rstrip(" *")
 
 
-def _authorization(candidate: Candidate, label: str) -> WorkAuthorization | None:
-    """The confirmed entry whose country the question names. A question that names no country matches none."""
-    named = country_codes(label)
-    return next((e for e in candidate.application_profile.work_authorizations if e.country_code in named), None)
+def option_of(button: FormField) -> str:
+    return button.label.rpartition(" — ")[2]
 
 
-def _known(candidate: Candidate, label: str) -> str | None:
-    text, info = normalize_label(label), candidate.personal_info
-    if _SPONSOR.search(text) or _AUTH.search(text):
-        entry = _authorization(candidate, label)
-        value = None if entry is None else (entry.requires_sponsorship if _SPONSOR.search(text) else entry.authorized)
-        return None if value is None else ("Yes" if value else "No")
-    if re.search(r"birth|dob", text):
-        return info.date_of_birth.isoformat() if info.date_of_birth else None
-    if re.search(r"first name|given name|\bpreferred names?\b", text) and "pronunciation" not in text:
-        return info.first_name
-    if re.search(r"last name|surname|family name", text):
-        return info.last_name
-    if re.fullmatch(r"(full |legal )?name", text):
-        return " ".join(part for part in (info.first_name, info.last_name) if part) or None
-    if re.search(r"e-?mail", text):
-        return info.email
-    if "phone" in text or "mobile" in text:
-        return info.phone_number
-    if text in ("city", "current city") and info.location:
-        return info.location.city
-    if "notice" in text:
-        return str(candidate.application_profile.notice_period_days)
-    return next((link.url for link in candidate.links if link.type.casefold() in text), None)
+def as_questions(fields: Sequence[FormField]) -> list[FormField]:
+    """The fields as questions: the buttons of a radio group become one, with their texts as its options."""
+    asked: dict[str, FormField] = {}
+    for item in fields:
+        if not item.group:
+            asked[item.id] = item
+        elif item.group not in asked:
+            offered = tuple(option_of(f) for f in fields if f.group == item.group)
+            asked[item.group] = item.model_copy(update={"label": question_text(item), "options": offered})
+    return list(asked.values())
 
 
-def _choose(field: FormField, value: str) -> str | None:
-    """Map a confirmed value onto the field. A choice takes the matching option, else Other for non-sensitive fields."""
-    if field.kind == "checkbox":
-        return "true" if value.casefold() in _YES else "false"
-    if field.kind not in ("select", "radio"):
-        return value
-    folded = value.casefold()
-    for option in field.options:
-        if option.casefold() == folded or (folded in ("yes", "no") and option.casefold().startswith(folded)):
-            return option
-    other = next((o for o in field.options if o.casefold() == "other"), None)
-    return None if _sensitive(field.label) else other
+def may_ask(field: FormField, employer: str = "") -> bool:
+    """A required empty question a model may answer; the owner checks every answer before Submit."""
+    return (
+        field.required and field.visible and field.value.strip() in ("", "false") and field.kind != "file"
+        and (field.kind != "select" or bool(field.options)) and may_send(field, employer)
+    )
 
 
-def expected(candidate: Candidate, field: FormField) -> str | None:
-    """The confirmed value for this field, or None when Python cannot decide."""
-    value = _known(candidate, field.label)
-    if value is None and _EEO.search(normalize_label(field.label)):
-        return next((o for o in field.options if _DECLINE.search(o.casefold())), None)
-    return None if value is None else _choose(field, value)
-
-
-def stored_value(field: FormField, value: str | None) -> str | None:
-    """A human answer saved earlier, used only when it fits this field's current kind and choices."""
-    if value is not None and field.kind == "checkbox":
-        return "true" if value.casefold() in _YES else "false"
-    return valid_answer(field, value)
-
-
-def is_person_name(label: str) -> bool:
-    """A field asking for the person's name: never drafted by a model."""
-    return bool(_PERSON_NAME.search(normalize_label(label)))
+def takes_several(field: FormField) -> bool:
+    """Boxes to tick; the buttons of a radio group look the same, but only boxes have a list's name ("q[]")."""
+    return field.group.endswith("[]")
 
 
 def _bare(url: str) -> str:
@@ -148,73 +174,40 @@ def _bare(url: str) -> str:
 
 
 def invented_contact(value: str, candidate: Candidate) -> bool:
-    """True when text names a URL, email or @handle that is not the candidate's own."""
+    """True when text names a URL, email or @handle that is not the candidate's own, or carries a placeholder."""
     own = {_bare(link.url) for link in candidate.links}
     if candidate.personal_info.email:
         own.add(candidate.personal_info.email.casefold())
     handles = {"@" + url.rsplit("/", 1)[-1] for url in own if "/" in url}
-    for token in _CONTACT.findall(value):
-        folded = token.casefold() if token.startswith("@") else _bare(token)
-        if folded not in own and folded not in handles:
-            return True
-    return False
+    named = {token.casefold() if token.startswith("@") else _bare(token) for token in _CONTACT.findall(value)}
+    return has_placeholder(value) or not named <= own | handles
 
 
-def is_country_question(label: str) -> bool:
-    text = normalize_label(label)
-    return bool(_AUTH.search(text) or _SPONSOR.search(text))
+def text_refused(text: str, candidate: Candidate) -> bool:
+    """Drafted text that may not be typed: empty, too long, or naming a contact the candidate does not have."""
+    return not text or len(text) > MAX_ANSWER_CHARS or invented_contact(text, candidate)
 
 
-def askable(field: FormField) -> bool:
-    """Required, empty, non-sensitive text or choice fields may go to the model; everything else never does."""
-    return (
-        field.required
-        and not field.value.strip()
-        and field.kind in ("text", "textarea", "select")
-        and not _sensitive(field.label)
-        and not is_person_name(field.label)
-    )
+def still_empty(
+    fields: Sequence[FormField], wanted: Mapping[str, str | None], left: Collection[str] = ()
+) -> tuple[str, ...]:
+    """The required questions the owner completes in the browser, judged on what the page holds now.
 
-
-def valid_answer(field: FormField, value: str | None) -> str | None:
-    """A model answer is used only if it is a permitted choice or bounded text."""
-    if value is None or not value.strip():
-        return None
-    if field.kind in ("select", "radio"):
-        return next((o for o in field.options if o.casefold() == value.strip().casefold()), None)
-    return value.strip() if len(value) <= MAX_ANSWER_CHARS else None
-
-
-def is_non_legal_model_target(field: FormField, profile: Candidate) -> bool:
-    """True when a visible open/choice field is unresolved by profile facts and safe for model drafting."""
-    if not field.visible or field.kind not in ("text", "textarea", "select", "radio"):
-        return False
-    if field.value.strip():
-        return False
-    if _sensitive(field.label) or hard_pii_category(field.label) is not None or is_person_name(field.label):
-        return False
-    return expected(profile, field) is None
-
-
-def route_page(snapshot: PageSnapshot, wanted: dict[str, str | None], refused: dict[str, str]) -> PageRoute:
-    """Skip beats park beats continue. A required field is judged on the value actually read back."""
-    errors: list[str] = []
-    details: list[str] = []
-    missing: list[str] = []
-    for field in snapshot.fields:
-        if not field.required:
+    ``wanted`` is what code or the writer put in each field; ``left`` the fields that refused it. A protected
+    question the page came with an answer to is listed too: that answer is the site's, not the owner's.
+    """
+    ticked = {
+        f.group for f in fields
+        if f.group and f.value == "true" and (wanted.get(f.id) == "true" or not is_sensitive(f.label))
+    }  # fmt: skip
+    names: dict[str, None] = {}  # an insertion-ordered set
+    for field in fields:
+        if not field.required or field.group in ticked or not question_text(field):  # nameless: a list's own
             continue
         want = wanted.get(field.id)
-        if field.error or (want is not None and field.value != want):
-            errors.append(f"ERROR:{field.label}")
-            why = " ".join(field.message.split())[:120]
-            why = why or ("marked invalid by the page" if field.error else "value did not stay after filling")
-            details.append(f"{field.label}: {why}")
-        elif field.id in refused and not field.value.strip():
-            errors.append(f"ERROR:{field.label}:{refused[field.id]}"[:120])
-            details.append(f"{field.label}: {refused[field.id]}")
-        elif want is None and (_sensitive(field.label) or not field.value.strip() or field.value == "false"):
-            missing.append(f"MISSING:{field.label}")
-    if errors:
-        return PageRoute("skip", tuple(errors), tuple(details))
-    return PageRoute("park", tuple(missing)) if missing else PageRoute("continue")
+        empty = not field.value.strip() or field.value == "false"
+        unanswered = want is None and field.kind != "file" and is_sensitive(field.label)
+        changed = want is not None and field.value != want
+        if empty or unanswered or changed or field.error or field.id in left:
+            names[question_text(field)] = None
+    return tuple(names)

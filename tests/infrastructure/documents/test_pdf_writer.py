@@ -2,26 +2,24 @@
 
 from __future__ import annotations
 
-import asyncio
 import io
-import json
-import stat
-from collections.abc import Awaitable
-from dataclasses import replace
 from datetime import date
-from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 from pypdf import PdfReader
+from reportlab.pdfgen import canvas
 
-from job_automation.entrypoints import bootstrap
-from job_automation.entrypoints.config import AppSettings
-from job_automation.infrastructure.documents.pdf_writer import _WINANSI_FOLD, render_letter_pdf, render_resume_pdf
-from job_automation.jobs.application.pipeline import PipelinePorts, run_pipeline
-from job_automation.tailoring.domain.documents import Document, DocumentPair, Grounding
-from tests.support.pipeline_fakes import _Fakes, posting
+from job_automation.candidate.domain.identity import owner_words, withhold_identity
+from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
+from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
+from job_automation.tailoring.domain.documents import (
+    EvidenceHeader,
+    EvidencePosition,
+    EvidenceProject,
+    TailoringFacts,
+    render_resume,
+)
 
 TEXT = "\n".join(
     [
@@ -33,11 +31,9 @@ TEXT = "\n".join(
         "Data Workshop", "", "## Education", "BSc, Computing, Harbor College",
     ]
 )
-LETTER = "Dear Hiring Team,\n\n" + "\n\n".join(["Synthetic letter paragraph " * 12] * 3) + "\n\nSincerely,\nPat Doe"
+LETTER = "\n\n".join(["Synthetic letter paragraph " * 12] * 3)
 _TODAY = date(2026, 12, 11)
 
-
-_G = Grounding("", frozenset(), (), (), "")
 
 
 def _text(data: bytes) -> str:
@@ -54,13 +50,22 @@ def _fonts(data: bytes) -> set[str]:
     return found
 
 
+def test_a_project_link_is_short_to_read_and_opens_on_a_click() -> None:
+    linked = TEXT.replace("**Ledger Lab**", "**Ledger Lab** · https://github.com/zq/ledger · Go & SQL")
+    data = render_resume_pdf(linked)
+    assert "Ledger Lab · github.com/zq/ledger · Go & SQL" in _text(data)
+    notes = cast(Any, PdfReader(io.BytesIO(data)).pages[0]["/Annots"])
+    assert [note.get_object()["/A"]["/URI"] for note in notes] == ["https://github.com/zq/ledger"]
+
+
 def test_resume_pdf_is_structured_deterministic_times() -> None:
     first, second = render_resume_pdf(TEXT), render_resume_pdf(TEXT)
     assert first == second and first.startswith(b"%PDF") and len(PdfReader(io.BytesIO(first)).pages) == 1
     text = _text(first)
     for part in ("Pat Doe", "pat@example.com · 555-0100 · Harbor City, HC", "SUMMARY", "SKILLS", "Languages: Go, SQL",
                  "EXPERIENCE", "Engineer · Harbor Tools", "2020 – present", "PROJECTS", "Ledger Lab", "CERTIFICATIONS",
-                 "EDUCATION", "BSc, Computing, Harbor College", "tester."):
+                 "EDUCATION", "BSc, Computing, Harbor College", "tester.",
+                 "Cut load time by 30%", "A small ledger", "Data Workshop"):
         assert part in text, part
     assert "**" not in text and "## " not in text
     fonts = _fonts(first)
@@ -68,35 +73,19 @@ def test_resume_pdf_is_structured_deterministic_times() -> None:
     assert render_resume_pdf(TEXT + "\nExtra") != first
 
 
-def test_writer_emphasis_and_blank_project_stack_render_as_grounded_text() -> None:
-    from job_automation.tailoring.domain.documents import (
-        EvidenceHeader,
-        EvidencePosition,
-        EvidenceProject,
-        FactBullet,
-        PositionBullets,
-        ResumeParts,
-        TailoringFacts,
-        render_resume,
-    )
-
+def test_markup_from_the_profile_or_the_writer_never_reaches_the_page() -> None:
     facts = TailoringFacts(
-        header=(), contact=EvidenceHeader(name="Pat Doe", email="pat@example.test"),
-        education=("BSc, Harbor College",), skills=("Python",),
-        positions=(EvidencePosition(position_id="p1", company="Harbor", title="Engineer", dates="2021",
-                                    highlights=("Used Python for reporting.",)),),
-        projects=(EvidenceProject(name="Ledger", highlights=("Local ledger.",), tech_stack="  "),),
+        contact=EvidenceHeader(name="Pat Doe", email="pat@example.test"), education=("BSc, Harbor College",),
+        skill_lines=("Languages: Python",),
+        positions=(EvidencePosition(company="Harbor", title="**Engineer**", dates="2021", highlights=()),),
+        projects=(EvidenceProject(name="Ledger", highlights=("Local `ledger`.\n## Experience",), tech_stack="  "),),
     )
-    parts = ResumeParts(summary="**Python** developer.", positions=(
-        PositionBullets(position_id="p1", bullets=(FactBullet(fact_id="F1", text="Used **Python** for reporting."),)),
-    ))
-    pdf = PdfReader(io.BytesIO(render_resume_pdf(render_resume(facts, parts))))
-    assert len(pdf.pages) == 1
-    page = pdf.pages[0].extract_text()
-    assert "**" not in page and not any(line.rstrip().endswith("·") for line in page.splitlines())
-    for content in ("Pat Doe", "pat@example.test", "SUMMARY", "Python developer.", "SKILLS", "EXPERIENCE",
-                    "Engineer · Harbor", "2021", "Used Python for reporting.", "PROJECTS", "Ledger", "Local ledger.",
-                    "EDUCATION", "BSc, Harbor College"):
+    data = render_resume_pdf(render_resume(facts, "Python developer.", [["Used Python for reporting."]]))
+    page = _text(data)
+    assert not any(mark in page for mark in ("**", "`")) and page.count("EXPERIENCE") == 1
+    assert not any(line.rstrip().endswith("·") for line in page.splitlines())
+    for content in ("Pat Doe", "pat@example.test", "SUMMARY", "Python developer.", "SKILLS", "Engineer · Harbor",
+                    "2021", "Used Python for reporting.", "PROJECTS", "Ledger", "Local ledger.", "BSc, Harbor College"):
         assert content in page
 
 
@@ -118,43 +107,7 @@ def test_resume_shrinks_gently_then_refuses_a_second_page() -> None:
         render_resume_pdf(TEXT + "\n" + "\n".join(f"- Filler {i} " + "word " * 12 for i in range(120)))
 
 
-def _stacked(roles: int, bullets: int, projects: int) -> str:
-    lines = ["# Pat Doe", "pat@example.com | 555-0100", "", "## Skills", "Languages: Go, SQL", "", "## Experience"]
-    for r in range(roles):
-        lines.append(f"**Engineer {r}**, Co{r} (20{10 + r} – 20{11 + r})")
-        lines += [f"- R{r}B{b} " + "synthetic delivery detail " * 9 for b in range(bullets)]
-    lines += ["", "## Projects"]
-    for p in range(projects):
-        lines += [f"**Project{p}**", f"- P{p}B0 small thing"]
-    return "\n".join(lines)
-
-
-def test_overflow_trims_lowest_bullet_to_one_page() -> None:  # BP-02
-    data = render_resume_pdf(_stacked(4, 6, 2))
-    text = _text(data)
-    assert len(PdfReader(io.BytesIO(data)).pages) == 1
-    for role in range(4):
-        assert f"R{role}B5 " not in text and all(f"R{role}B{b} " in text for b in range(3))
-    assert "Project1" in text and "Co3" in text
-
-
-def test_tiers_apply_in_order_project_then_position() -> None:  # BP-02
-    data = render_resume_pdf(_stacked(4, 7, 2))
-    text = _text(data)
-    assert len(PdfReader(io.BytesIO(data)).pages) == 1
-    assert "R0B6 " not in text and "Project1" not in text and "Co3" not in text
-    assert all(part in text for part in ("Pat Doe", "pat@example.com", "Languages: Go, SQL", "Project0", "Co2"))
-    assert all(f"R{role}B{b} " in text for role in range(3) for b in range(3))
-
-
-def test_fitting_resume_untouched_and_deterministic() -> None:  # BP-02
-    first, second = render_resume_pdf(TEXT), render_resume_pdf(TEXT)
-    assert _text(first) == _text(second) and len(PdfReader(io.BytesIO(first)).pages) == 1
-    for part in ("Cut load time by 30%", "Ledger Lab", "A small ledger", "Data Workshop"):
-        assert part in _text(first)
-
-
-@pytest.mark.parametrize(("text", "kind"), [("  \n ", "empty"), ("# Привет\n## A\nx", "charset"), ("plain", "empty")])
+@pytest.mark.parametrize(("text", "kind"), [("  \n ", "empty"), ("plain", "empty")])
 def test_pdf_bad_input_raises(text: str, kind: str) -> None:
     with pytest.raises(ValueError, match=f"run:pdf_failed:{kind}"):
         render_resume_pdf(text)
@@ -169,27 +122,15 @@ _FOLDS: dict[str, str] = {
 }  # fmt: skip
 
 
-def test_winansi_fold_table_is_closed_and_maps_outside_cp1252_to_inside() -> None:
-    assert {chr(k): v for k, v in _WINANSI_FOLD.items()} == _FOLDS
-    for char, folded in _FOLDS.items():
-        with pytest.raises(UnicodeEncodeError):
-            char.encode("cp1252")
-        folded.encode("cp1252")
-    for kept in "\u2013\u2014\u2018\u2019\u201c\u201d\u2022\u2026\u00a0":  # cp1252 has these: never folded
-        assert ord(kept) not in _WINANSI_FOLD
-
-
-@pytest.mark.parametrize("char", list(_FOLDS))
-def test_mapped_characters_render_in_their_folded_form(char: str) -> None:
-    marked, want = f"alpha{char}beta", f"alpha{_FOLDS[char]}beta"
+def test_mapped_characters_render_in_their_folded_form() -> None:
+    marked, want = (" ".join(f"x{shown}y" for shown in chars) for chars in (_FOLDS, _FOLDS.values()))
     resume = TEXT.replace("Synthetic engineer", f"Synthetic {marked} engineer")
-    letter = LETTER.replace("Dear Hiring Team,\n\n", f"Dear Hiring Team,\n\nPlain {marked} note.\n\n")
-    named = TEXT.replace("# Pat Doe", f"# Pat{char}Doe")
-    for data in (render_resume_pdf(resume), render_letter_pdf(letter, named, company="X", role="Y", today=_TODAY)):
+    named = TEXT.replace("# Pat Doe", "# Pat\u2011Doe")  # the letter header comes from the folded résumé text
+    letter = render_letter_pdf(f"Plain {marked} note.\n\n{LETTER}", named, company="X", role="Y", today=_TODAY)
+    for data in (render_resume_pdf(resume), letter):
         text = " ".join(_text(data).split())
-        assert char not in text and want in text
-    assert _text(render_letter_pdf(LETTER, named, company="X", role="Y", today=_TODAY)).startswith(
-        f"Pat{_FOLDS[char]}Doe")  # the letter header comes from the folded résumé text
+        assert " ".join(want.split()) in text and not any(char in text for char in _FOLDS)
+    assert _text(letter).startswith("Pat-Doe")
 
 
 @pytest.mark.parametrize("render", ["resume", "letter"])
@@ -201,87 +142,58 @@ def test_unmapped_character_still_raises_charset(render: str) -> None:
             render_letter_pdf(LETTER + " \u6f22", TEXT, company="X", role="Y", today=_TODAY)
 
 
-_JOB = cast(Any, SimpleNamespace(posting=SimpleNamespace(company="Harbor", title="Dev")))
+def test_languages_get_their_own_section_only_when_confirmed() -> None:  # S25-03
+    for languages in (("English (native)", "French (intermediate)"), ()):
+        facts = TailoringFacts(
+            education=("BSc, Computing, Harbor College",), contact=EvidenceHeader(name="Synthetic Person"),
+            spoken_languages=languages,
+        )  # fmt: skip
+        text = _text(render_resume_pdf(render_resume(facts, "Summary.", [])))
+        assert "EDUCATION" in text and ("LANGUAGES" in text) is bool(languages)
+        if languages:
+            assert "English (native) · French (intermediate)" in text
+            assert text.index("EDUCATION") < text.index("LANGUAGES")
 
 
-def _pair(resume: str = TEXT, letter: str = LETTER) -> DocumentPair:
-    return DocumentPair(
-        job_id="job-1",
-        resume=Document(kind="resume", revision=1, text=resume, flags=()),
-        letter=Document(kind="letter", revision=1, text=letter, flags=()),
-    )
+_PRIVATE = ("zephyrine", "quillfeather", "alex@", "555-0147", "zq-synthetic")
 
 
-def _ports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pair: DocumentPair) -> PipelinePorts:
-    async def tailor(job: object, route: str) -> DocumentPair:
-        return pair
-
-    async def gated(job: object) -> SimpleNamespace:  # stub ripple for TailoringService.gated (S6 decision)
-        return SimpleNamespace(  # the GateResult fields the bootstrap tailor reads (S7 ripple)
-            pair=pair, outcome="passed", resume_flags=(), letter_flags=(), hard=(), gate_calls=0, raw=None
-        )
-
-    container = SimpleNamespace(service=SimpleNamespace(tailor=tailor, gated=gated))
-    monkeypatch.setattr(bootstrap, "build_tailoring_container", lambda settings, database: container)
-    return bootstrap.build_pipeline_ports(AppSettings(app_data_root=tmp_path), title="Dev", location="CA")
+def _decode(data: bytes) -> str:
+    return LocalDocumentDecoder(max_bytes=10**7, max_pages=5).decode(data)
 
 
-def test_run_writes_two_pdfs_and_txt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    ports = _ports(tmp_path, monkeypatch, _pair())
-    files = asyncio.run(_collect(ports.tailor(_JOB)))
-    assert sorted(files) == ["letter.pdf", "letter.txt", "resume.pdf", "resume.txt"]
-    fakes = _Fakes([posting("good")])
-    fakes.ports()  # the fake port set also accepts bytes
-    for name, data in files.items():
-        ports.write("abc", name, data)
-    folder = tmp_path / "output" / ports.run_id / "abc"
-    assert sorted(p.name for p in folder.iterdir()) == sorted(files)
-    assert all(stat.S_IMODE((folder / n).stat().st_mode) == 0o600 for n in files)
-    assert "Synthetic letter" in _text((folder / "letter.pdf").read_bytes())
-    report = asyncio.run(
-        run_pipeline(replace(fakes.ports(), tailor=_bytes_tailor), max_requests=3, backoff=0.0)
-    )
-    key = report.postings[0].key
-    assert report.documents == (f"{key}/resume.pdf", f"{key}/resume.txt")
-    assert json.loads(json.dumps(report.model_dump(mode="json")))["documents"]
-
-
-async def _collect(awaitable: Awaitable[Any]) -> Any:  # port type widened to Mapping | TailoredPosting (S6)
-    got = await awaitable
-    return getattr(got, "files", got)  # the gated tailor returns a TailoredPosting; its files are the old dict (S7)
-
-
-async def _bytes_tailor(job: object) -> dict[str, str | bytes]:
-    return {"resume.pdf": b"%PDF-1.4 synthetic", "resume.txt": "Synthetic"}
-
-
-def test_pdf_failure_stops_run_unrecorded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    ports = _ports(tmp_path, monkeypatch, _pair(resume=TEXT + "\n- filler " * 400))
-    with pytest.raises(ValueError, match="run:pdf_failed:too_long"):
-        asyncio.run(_collect(ports.tailor(_JOB)))
-    fakes = _Fakes([posting("good")])
-
-    async def failing(job: object) -> dict[str, str | bytes]:
-        raise ValueError("run:pdf_failed:too_long")
-
-    report = asyncio.run(run_pipeline(replace(fakes.ports(), tailor=failing), max_requests=3, backoff=0.0))
-    assert (report.stopped, report.documents, fakes.recorded) == ("error", (), [])
-    assert "run:pdf_failed:too_long" in report.error
-    assert not [name for key, name in fakes.files if name.endswith((".txt", ".pdf")) and key]
-
-
-def test_benchmark_candidate_renders_structured_resume_and_letter() -> None:
-    from job_automation.tailoring.domain.documents import ResumeParts, check, render_resume, select_evidence
-    from tests.support.sample_data import build_candidate, sample_tailor_case
-
-    case = sample_tailor_case()
-    candidate = build_candidate(case["candidate"])
-    facts = select_evidence(candidate, ["Python"])
-    text = render_resume(facts, ResumeParts(summary="Backend developer.", positions=()))
+def _assert_header_apart(text: str) -> None:
     lines = text.splitlines()
-    assert lines[0].startswith("# ") and lines[lines.index("## Summary") + 1] == "Backend developer."
-    assert lines.index("## Skills") < lines.index("## Experience")
-    pdf = render_resume_pdf(text)
-    assert len(PdfReader(io.BytesIO(pdf)).pages) == 1 and facts.header[0] in _text(pdf)
-    assert "although i have not" not in check("I am qualified.", kind="letter", grounding=_G)
-    assert "banned_phrase" in check("Although I have not used Rust, I learn fast.", kind="letter", grounding=_G)
+    assert "Zephyrine Quillfeather" in lines
+    held = withhold_identity(text, owner_words(text, "Zephyrine Quillfeather"))
+    known = held.identifiers
+    assert known.emails == ("alex@example.test",) and known.phones[0].endswith("416-555-0147")
+    assert any(link.endswith("github.com/zq-synthetic") for link in held.links)
+    for private in _PRIVATE:
+        assert private not in held.text.casefold(), private
+    assert "Example Corp" in held.text
+
+
+def test_the_apps_own_pdf_reads_back_with_the_header_apart() -> None:
+    markdown = (
+        "# Zephyrine Quillfeather\n"
+        "Toronto, ON | +1 416-555-0147 | alex@example.test | https://github.com/zq-synthetic\n\n"
+        "## Summary\nDeveloper.\n\n## Experience\n**Developer**, Example Corp (2021 - 2024)\n- Built services\n"
+    )
+    _assert_header_apart(_decode(render_resume_pdf(markdown)))
+
+
+def test_a_two_column_header_is_read_cell_by_cell() -> None:
+    buffer = io.BytesIO()
+    page = canvas.Canvas(buffer)
+    page.setFont("Helvetica-Bold", 18)
+    page.drawString(50, 780, "Zephyrine Quillfeather")
+    page.setFont("Helvetica", 10)
+    for y, cell in ((790, "alex@example.test"), (778, "+1 416-555-0147"), (766, "github.com/zq-synthetic")):
+        page.drawString(380, y, cell)
+    page.drawString(50, 760, "Software Developer")
+    page.drawString(380, 754, "Toronto, ON")
+    page.drawString(50, 720, "Experience")
+    page.drawString(50, 705, "Developer, Example Corp (2021 - 2024)")
+    page.save()
+    _assert_header_apart(_decode(buffer.getvalue()))

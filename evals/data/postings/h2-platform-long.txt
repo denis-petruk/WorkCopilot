@@ -1,0 +1,28 @@
+Software Developer, Internal Platforms
+Harrow & Pike Insurance | Remote - Canada
+
+Who we are
+Harrow & Pike is a mid-sized insurer. Our platform group is eleven people who look after the services that
+claims handlers, brokers and finance staff use every day. We ship small changes often and write things down.
+
+Your week
+- Extend and maintain REST services written in Python
+- Containerize older jobs and move them to AWS
+- Review pull requests from two other developers
+- Join the support rota one week in six
+
+Qualifications
+- At least 2 years building software professionally
+- Python and FastAPI or Flask
+- Docker and AWS
+- Writing automated tests with pytest
+- Clear written English
+
+Assets
+- Terraform
+- Experience with LangChain
+
+You must be legally entitled to work in Canada. We are not able to sponsor work permits.
+
+Benefits
+Extended health and paid time off.

@@ -1,0 +1,21 @@
+AI Engineer
+Saguaro Analytics | Austin, TX (on site)
+
+About us
+Saguaro helps lenders read documents faster.
+
+What you'll do
+- Build document pipelines
+
+Requirements
+- 2+ years of Python experience
+- Experience with FastAPI and SQL
+- You must be authorized to work in the United States
+
+Saguaro Analytics is unable to sponsor visas for this role, now or in the future.
+
+Benefits
+We offer a learning budget, extended health and four weeks of vacation.
+
+Equal opportunity
+Saguaro Analytics is an equal opportunity employer. Accommodations are available on request.

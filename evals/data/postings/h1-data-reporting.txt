@@ -1,0 +1,16 @@
+Reporting Developer
+Juniper Freight Co | Mississauga, ON
+
+The job
+Our dispatch teams need numbers they can trust.
+
+What you'll need
+- Python for data jobs
+- SQL against PostgreSQL
+- Version control with Git
+
+It would help if you have
+- Airflow
+
+Benefits
+Extended health and paid time off.

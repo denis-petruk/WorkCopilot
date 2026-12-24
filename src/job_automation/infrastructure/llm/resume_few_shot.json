@@ -3,8 +3,6 @@
     {
       "resume": "Mina Example\nExperience\nBuilder, Example Lab, 2022-01 to 2023-04\n- Used Python to cut report processing by 20%.\n- Shipped releases through GitHub Actions CI/CD and a REST API.\n- Load-tested the API with k6 and wrote Pact consumer tests.\nLanguages: French (conversational)",
       "output": {
-        "first_name": "Mina",
-        "last_name": "Example",
         "experience": [
           {
             "company": "Example Lab",
@@ -38,8 +36,6 @@
     {
       "resume": "Maya Lin\nSummary\nSoftware developer building local tooling.\nExperience\nJunior Backend Developer, Northbeam Labs · Halifax, NS, Canada · 2025-06 to Present\n- Reduced API response latency by 35% by batching SQLite reads.\nProjects\nQuery Bench — Local SQLite benchmarking harness\nTechnologies: SQL, Python\n- Benchmarked parameterized SQL joins.\nStatus: Early-stage prototype\nEducation\nHarbor College, Diploma in Computing Systems, Halifax, NS, 2023-09 to Expected 2027-09\nCoursework: SQL database systems\nCredentials\nData Workshop — Example Institute\n- Practiced Python data processing.\nSkills\nLanguages: Python, SQL\nLinks\nPortfolio: https://maya-lin.example.invalid/work",
       "output": {
-        "first_name": "Maya",
-        "last_name": "Lin",
         "professional_summary": "Software developer building local tooling.",
         "experience": [
           {
