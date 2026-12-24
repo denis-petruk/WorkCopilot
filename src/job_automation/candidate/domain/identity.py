@@ -192,6 +192,38 @@ def _link_type(url: str) -> str:
     return "LinkedIn" if host.endswith("linkedin.com") else "GitHub" if host.endswith("github.com") else "Website"
 
 
+def _name_key(text: str) -> str:
+    return re.sub(r"[\W_]+", "", _folded(text))
+
+
+def place_project_links(extracted: ExtractedResume, held: WithheldIdentity, source_text: str) -> ExtractedResume:
+    """Give each project the links the résumé writes for it: the address ends in the project's name, or stands within
+    three lines of it. The model often never sees them, because they hold the owner's account name."""
+    names = [_name_key(project.name) for project in extracted.projects]
+    known = {f"https://{bare_link(url)}": url for url in (*held.links, *(url for _, url in held.urls))}
+    found: list[dict[str, ExtractedLink]] = [
+        {link.url: link for link in project.links if f"https://{bare_link(link.url)}" in known}  # others are made up
+        for project in extracted.projects
+    ]
+    lines = [_folded(line) for line in source_text.splitlines()]
+    for whole, url in known.items():
+        bare = bare_link(url)
+        if _PROFILE.search(bare) or "linkedin.com" in bare.casefold() or any(whole in links for links in found):
+            continue
+        end = _name_key(bare.rstrip("/").rpartition("/")[2])
+        at = next((n for n, name in enumerate(names) if name and name == end), None)
+        row = next((n for n, line in enumerate(lines) if _folded(bare) in line), None)
+        if at is None and row is not None:
+            near = (_name_key(line) for line in reversed(lines[max(0, row - 3) : row + 1]))
+            at = next((n for line in near for n, name in enumerate(names) if name and line.startswith(name)), None)
+        if at is not None:
+            found[at].setdefault(whole, ExtractedLink(type=_link_type(url), url=whole))
+    return extracted.model_copy(update={"projects": [
+        project.model_copy(update={"links": list(links.values())})
+        for project, links in zip(extracted.projects, found, strict=True)
+    ]})  # fmt: skip
+
+
 def restore_links(extracted: ExtractedResume, held: WithheldIdentity) -> ExtractedResume:
     """Swap the tokens back for the real URLs and add the profile links the model was not shown."""
     text = extracted.model_dump_json(exclude_unset=True)

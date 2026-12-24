@@ -12,6 +12,7 @@ from job_automation.candidate.domain.identity import (
     WithheldIdentity,
     name_fields,
     owner_words,
+    place_project_links,
     restore_links,
     withhold_identity,
 )
@@ -103,6 +104,7 @@ class CandidateIntakeService:
             raise SendReviewRequiredError(shown, held.withheld, held.releasable)
         with known_identifiers(held.identifiers):  # only the held-back text is sent
             extracted = restore_links(await self._extractor.extract(held.text), held)
+        extracted = place_project_links(extracted, held, text)
         linked = "\n".join((held.approved, *held.links))  # the header links code itself read and added back
         read = map_extracted_resume(checked_extraction(extracted, source_text=linked))
         return self._repository.save(replace_resume(stored, read, name_fields(words), text).model_copy(

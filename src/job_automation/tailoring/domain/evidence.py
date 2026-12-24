@@ -18,7 +18,7 @@ from job_automation.candidate.domain.models import (
     plausible_person_name,
 )
 from job_automation.jobs.domain.models import Job, JobModel
-from job_automation.shared.egress import one_per_account
+from job_automation.shared.egress import bare_link, one_per_account
 from job_automation.tailoring.domain.documents import (
     EvidenceHeader,
     EvidencePosition,
@@ -28,6 +28,7 @@ from job_automation.tailoring.domain.documents import (
     printed_lines,
 )
 
+_REPOSITORY: Final = re.compile(r"(?:github|gitlab)\.com/[^/]+/.", re.IGNORECASE)
 _MAX_POSITIONS: Final = 4
 _MAX_PROJECTS: Final = 2
 _MAX_SKILLS, _SKILL_LINES = 30, 5
@@ -146,10 +147,13 @@ def _contact(candidate: Candidate) -> EvidenceHeader:
     if not all(plausible_person_name(p) for p in names):
         raise TailoringError("tailoring:name_invalid")
     where = info.location
+    beside = {link.url for project in candidate.projects for link in project.links}  # each is printed at its project
+    listed = (link.url for link in candidate.links if link.url not in beside)
+    own = [url for url in listed if not _REPOSITORY.match(bare_link(url))]
     return EvidenceHeader(
         name=" ".join(names), place=_place(where.city, where.region, where.country) if where else "",
         phone=info.phone_number, email=info.email,
-        links=one_per_account(link.url.rstrip("/") for link in candidate.links),
+        links=one_per_account(url.rstrip("/") for url in own),
     )  # fmt: skip
 
 
@@ -191,7 +195,10 @@ def _education_line(education: Education, today: date) -> str:
 
 def _project(project: Project) -> EvidenceProject:
     lines = project.highlights or sentences(project.description or "")
-    return EvidenceProject(name=project.name, tech_stack=project.tech_stack or "", highlights=tuple(lines[:3]))
+    return EvidenceProject(
+        name=project.name, tech_stack=project.tech_stack or "", highlights=tuple(lines[:3]),
+        link=next((link.url.rstrip("/") for link in project.links if "/" in bare_link(link.url).rstrip("/")), ""),
+    )  # fmt: skip
 
 
 def select_evidence(candidate: Candidate, wanted: frozenset[str], today: date) -> TailoringFacts:

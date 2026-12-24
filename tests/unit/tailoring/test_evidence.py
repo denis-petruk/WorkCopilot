@@ -12,7 +12,12 @@ from pypdf import PdfReader
 from evals.runtime import candidates
 from job_automation.candidate.domain.models import Candidate
 from job_automation.infrastructure.documents.pdf_writer import render_resume_pdf
-from job_automation.tailoring.domain.documents import TailoringError, printed_lines, render_resume
+from job_automation.tailoring.domain.documents import (
+    TailoringError,
+    printed_lines,
+    render_resume,
+    without_contact_header,
+)
 from job_automation.tailoring.domain.evidence import (
     content_words,
     context_block,
@@ -55,6 +60,20 @@ def test_a_profile_saved_with_one_account_twice_prints_it_once() -> None:
     twice = ("https://ca.linkedin.com/in/mokonkwo?trk=x", "https://linkedin.com/in/mokonkwo/")
     header = _rendered(_candidate(links=[{"type": "LinkedIn", "url": url} for url in twice])).split("\n## ")[0]
     assert header.count("linkedin.com") == 1 and "https://linkedin.com/in/mokonkwo" in header
+
+
+def test_a_repository_is_printed_at_its_project_and_never_in_the_header() -> None:
+    account, repository = "https://github.com/mokonkwo", "https://github.com/mokonkwo/ledger"
+    links = [{"type": "GitHub", "url": repository}]
+    project = {"name": "Ledger", "tech_stack": "Python", "highlights": ["Counts"], "links": links}
+    for listed, shown in (([account, repository], True), ([repository], False)):
+        links = [{"type": "GitHub", "url": url} for url in listed]
+        candidate = _candidate(projects=[project], links=links)
+        header, rest = _rendered(candidate).split("\n## ", 1)
+        assert (account in header) is shown and "ledger" not in header
+        assert f"**Ledger** · {repository} · Python" in rest
+        assert "github.com" not in without_contact_header(_rendered(candidate))
+        assert "github.com" not in writer_facts(select_evidence(candidate, frozenset(), TODAY))[0]
 
 
 def test_facts_are_numbered_under_their_job() -> None:

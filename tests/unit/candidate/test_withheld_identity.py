@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from job_automation.candidate.domain.identity import WithheldIdentity, restore_links
+from job_automation.candidate.domain.identity import WithheldIdentity, place_project_links, restore_links
 from job_automation.candidate.domain.identity import withhold_identity as _withhold
 from job_automation.candidate.domain.intake import ExtractedLink, ExtractedProject, ExtractedResume
 from job_automation.candidate.domain.privacy import (
@@ -75,6 +75,32 @@ def test_code_restores_project_links_and_adds_the_header_links() -> None:
 def test_an_account_is_listed_once_however_its_link_is_written(written: str, behind: str, kept: list[str]) -> None:
     held = withhold_identity(f"Zara Quill\nzara@example.com | {written}\n\nExperience\nDeveloper\n\nLinks:\n{behind}")
     assert [link.url for link in restore_links(ExtractedResume(), held).links] == kept
+
+
+def test_each_project_gets_the_link_written_for_it() -> None:
+    source = """Zara Quill
+zara@example.com | github.com/zaraquill | linkedin.com/in/zaraquill
+
+Projects
+Widget Lab: a small tool
+2024 | github.com/zaraquill/wl-app
+- Built it
+Ledger
+- Counts things
+Shop
+- Sells things
+
+Links:
+https://github.com/zaraquill/ledger
+https://github.com/zaraquill/other
+"""
+    made_up = [ExtractedLink(type="repo", url="https://github.com/")]
+    read = ExtractedResume(projects=[ExtractedProject(name=n, links=made_up) for n in ("Widget Lab", "Ledger", "Shop")])
+    held = withhold_identity(source)
+    placed = place_project_links(restore_links(read, held), held, source)
+    assert [[link.url for link in project.links] for project in placed.projects] == [
+        ["https://github.com/zaraquill/wl-app"], ["https://github.com/zaraquill/ledger"], [],
+    ]  # fmt: skip
 
 
 _HEADER = """Mireille Okonkwo-Vasquez

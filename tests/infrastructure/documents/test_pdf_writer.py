@@ -50,6 +50,14 @@ def _fonts(data: bytes) -> set[str]:
     return found
 
 
+def test_a_project_link_is_short_to_read_and_opens_on_a_click() -> None:
+    linked = TEXT.replace("**Ledger Lab**", "**Ledger Lab** · https://github.com/zq/ledger · Go & SQL")
+    data = render_resume_pdf(linked)
+    assert "Ledger Lab · github.com/zq/ledger · Go & SQL" in _text(data)
+    notes = cast(Any, PdfReader(io.BytesIO(data)).pages[0]["/Annots"])
+    assert [note.get_object()["/A"]["/URI"] for note in notes] == ["https://github.com/zq/ledger"]
+
+
 def test_resume_pdf_is_structured_deterministic_times() -> None:
     first, second = render_resume_pdf(TEXT), render_resume_pdf(TEXT)
     assert first == second and first.startswith(b"%PDF") and len(PdfReader(io.BytesIO(first)).pages) == 1

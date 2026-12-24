@@ -111,8 +111,11 @@ def _line_story(line: str, styles: _Styles) -> Any:
         )
     if role := _ROLE.match(line):
         return _row(f"{_inline(role['title'])} · {_inline(role['company'])}", _esc(role["dates"]), styles)
+    if line.startswith("**"):  # a project: its link is short to read and opens on a click
+        linked = re.sub(r"https?://(\S+)", r'<a href="\g<0>">\1</a>', _inline(line))
+        return Paragraph(linked, styles["body"])
     label, sep, items = line.partition(": ")
-    if sep and not line.startswith("**"):
+    if sep:
         return Paragraph(f"<b>{_inline(label)}:</b> {_inline(items)}", styles["body"])
     return Paragraph(_inline(line), styles["body"])
 

@@ -89,6 +89,7 @@ class EvidenceProject(DomainModel):
     name: str
     highlights: tuple[str, ...]
     tech_stack: str = ""
+    link: str = ""  # printed by code and never sent to a model
 
 
 class EvidenceHeader(DomainModel):
@@ -113,6 +114,9 @@ class TailoringFacts(DomainModel):
     coursework: tuple[str, ...] = ()
     summary: str = ""
     spoken_languages: tuple[str, ...] = ()
+
+
+_PROJECT_LINK = re.compile(r"^(\*\*[^*\n]+\*\*) · https?://\S+", re.MULTILINE)
 
 
 def plain(text: str) -> str:
@@ -145,7 +149,7 @@ def _section(title: str, rows: Sequence[str]) -> list[str]:
 
 
 def _project_lines(project: EvidenceProject, most: int) -> list[str]:
-    title = f"**{plain(project.name)}**" + (f" · {plain(project.tech_stack)}" if project.tech_stack.strip() else "")
+    title = " · ".join(filter(None, (f"**{plain(project.name)}**", project.link, plain(project.tech_stack))))
     return [title, *(f"- {plain(line)}" for line in project.highlights[:most])]
 
 
@@ -198,7 +202,8 @@ def _resume_text(
 
 
 def without_contact_header(text: str) -> str:
-    """A rendered résumé from its first section on: the name, contact and link header never reaches a model."""
+    """A rendered résumé from its first section on: the header and the project links never reach a model."""
+    text = _PROJECT_LINK.sub(r"\1", text)
     if not text.startswith("# "):
         return text
     start = text.find("\n## ")
