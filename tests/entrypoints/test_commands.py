@@ -17,12 +17,12 @@ def test_no_arguments_opens_the_page(monkeypatch: pytest.MonkeyPatch) -> None:
         return 0
 
     monkeypatch.setattr(web, "serve", serve)
-    assert app.main([]) == 0 and app.main(["web", "--port", "8123", "--no-browser"]) == 0
+    assert app.main([]) == 0 and app.main(["--port", "8123", "--no-browser"]) == 0
     assert opened == [(0, True), (8123, False)]
 
 
 @pytest.mark.parametrize("argv", [
-    ["auto"], ["load", "cv.txt"], ["run"], ["reset"], ["web", "--submit"], ["final-review", "--set", "off"],
+    ["auto"], ["load", "cv.txt"], ["run"], ["reset"], ["web"], ["--submit"], ["final-review", "--set", "off"],
 ])  # fmt: skip
 def test_there_is_no_other_command_and_no_submit_option(
     argv: list[str], capsys: pytest.CaptureFixture[str]

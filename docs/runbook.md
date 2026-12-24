@@ -4,7 +4,7 @@ How to run WorkCopilot, what to do when something stops, and how to look at its 
 
 ## Start
 
-`python -m job_automation`, or a double-click launcher in the repository root, serves a page on `127.0.0.1` and opens it. `web --port N` fixes the port and `web --no-browser` only prints the link. Each link works once: your browser stays signed in, and a link from an earlier start no longer works. Press Ctrl-C in the launcher window, or close it, to quit.
+`./start-workcopilot.sh` serves a page on `127.0.0.1` and opens it. It is the only way in: `Start WorkCopilot.command` and `Start WorkCopilot.bat` are the same script for a double click. `--port N` fixes the port and `--no-browser` only prints the link. Each link works once: your browser stays signed in, and a link from an earlier start no longer works. Press Ctrl-C in the launcher window, or close it, to quit.
 
 You need Google Chrome and a free key from [build.nvidia.com](https://build.nvidia.com).
 

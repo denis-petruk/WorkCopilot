@@ -35,7 +35,7 @@ The first start installs the locked dependencies, then the page asks for your NV
 
 ```bash
 uv sync --locked --extra test --extra browser
-.venv/bin/python -m job_automation                           # opens the local page
+./start-workcopilot.sh                                       # the same start as above
 ```
 
 `job_automation` is the name of the Python package inside WorkCopilot. Settings are optional and listed in [.env.example](.env.example). The [runbook](docs/runbook.md) covers the rest.

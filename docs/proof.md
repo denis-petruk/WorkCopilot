@@ -53,4 +53,4 @@ Offline, no model or site calls:
   tests/entrypoints/test_web_flow_browser.py
 ```
 
-Live: `python -m job_automation` with your own key. The local copy of the job site is not in the repository.
+Live: `./start-workcopilot.sh` with your own key. The local copy of the job site is not in the repository.

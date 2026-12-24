@@ -1,4 +1,4 @@
-"""The command line: ``python -m job_automation`` opens the local page."""
+"""The one way in: ``start-workcopilot.sh`` runs this, and so does ``python -m job_automation``. It opens the page."""
 
 from __future__ import annotations
 
@@ -15,10 +15,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         prog="python -m job_automation", description="WorkCopilot: use it from a page in your browser.",
         allow_abbrev=False,
     )  # fmt: skip
-    parser.add_argument("action", nargs="?", choices=["web"])
     parser.add_argument("--port", type=int, default=0, help="Local port (default: any free one).")
     parser.add_argument("--no-browser", action="store_true", help="Print the link instead of opening it.")
-    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    args, unknown = parser.parse_known_args(sys.argv[1:] if argv is None else argv)
+    if unknown:  # not repeated: it may name a file
+        parser.error("there are no commands. Start it without any and use the page.")
     try:
         AppSettings()  # before the page opens, so a setting that no longer works is named here
     except ConfigurationError as exc:  # one line, no traceback

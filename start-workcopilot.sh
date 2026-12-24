@@ -18,4 +18,4 @@ if ! command -v google-chrome >/dev/null 2>&1 && ! command -v google-chrome-stab
   echo "https://www.google.com/chrome/"
 fi
 echo "Starting WorkCopilot. The first start can take a few minutes."
-uv run --locked python -m job_automation web || { echo "WorkCopilot could not start. The message above says why."; pause; exit 1; }
+uv run --locked python -m job_automation "$@" || { echo "WorkCopilot could not start. The message above says why."; pause; exit 1; }
