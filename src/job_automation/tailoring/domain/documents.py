@@ -152,33 +152,46 @@ def _project_lines(project: EvidenceProject, most: int) -> list[str]:
 def render_resume(evidence: TailoringFacts, summary: str, bullets: Sequence[Sequence[str]]) -> str:
     """The résumé text. ``bullets`` holds the checked lines of each position, in order; the rest is the profile. What
     does not fit one page is left out here, so the person reads what the PDF prints."""
-    text = ""
-    for most in (MAX_BULLETS, 3, 2, 1, 0):  # show less until the page holds it
-        text = _resume_text(evidence, summary, bullets, most)
+    jobs = len(evidence.positions)
+    shown = [min(len(own), MAX_BULLETS) for own in bullets] + [min(len(p.highlights), 3) for p in evidence.projects[:2]]
+    courses = True
+    while True:
+        text = _resume_text(evidence, summary, bullets, shown[:jobs], shown[jobs:], courses=courses)
         body = text.splitlines()[2 if evidence.contact else 0 :]
         if sum(2 if line.startswith("## ") else printed_lines(line) for line in body) <= _PAGE_LINES:
-            break
-    return text
+            return text
+        # Too long: the entry with the most lines gives one up, the last of equals. A job keeps one, a project may go.
+        spare = [(count, at) for at, count in enumerate(shown) if count > (at < jobs)]
+        if not courses and not spare:
+            return text
+        if not courses:
+            shown[max(spare)[1]] -= 1
+        courses = False
 
 
-def _resume_text(evidence: TailoringFacts, summary: str, bullets: Sequence[Sequence[str]], most: int) -> str:
+def _resume_text(
+    evidence: TailoringFacts, summary: str, bullets: Sequence[Sequence[str]], per_job: Sequence[int],
+    per_project: Sequence[int], *, courses: bool,
+) -> str:
     lines = []
     if contact := evidence.contact:
         parts = (contact.place, contact.phone, contact.email, *contact.links)
         lines += [f"# {plain(contact.name)}", " | ".join(p for p in parts if p)]
     work: list[str] = []
-    for position, own in zip(evidence.positions, bullets, strict=False):
+    for position, own, most in zip(evidence.positions, bullets, per_job, strict=False):
         where = f", {position.location}" if position.location else ""
         work.append(f"**{plain(position.title)}**, {plain(position.company)}{plain(where)} ({position.dates})")
-        work += [f"- {line}" for line in own[: max(most, 1)]]
+        work += [f"- {line}" for line in own[:most]]
     lines += _section("Summary", [summary] if summary else [])
     lines += _section("Skills", [plain(line) for line in evidence.skill_lines])
     lines += _section("Experience", work)
-    shown = [line for p in evidence.projects[: min(most, 2)] for line in _project_lines(p, min(most, 3))]
+    shown = [
+        line for p, most in zip(evidence.projects, per_project, strict=False) if most
+        for line in _project_lines(p, most)
+    ]
     lines += _section("Projects", shown)
-    lines += _section("Certifications", [plain(line) for line in evidence.certifications[: max(min(most, 3), 1)]])
-    courses = most == MAX_BULLETS and evidence.coursework
-    coursework = [f"Coursework: {', '.join(evidence.coursework)}"] if courses else []
+    lines += _section("Certifications", [plain(line) for line in evidence.certifications[:3]])
+    coursework = [f"Coursework: {', '.join(evidence.coursework)}"] if courses and evidence.coursework else []
     lines += _section("Education", [plain(line) for line in (*evidence.education, *coursework)])
     lines += _section("Languages", [plain(" · ".join(evidence.spoken_languages))] if evidence.spoken_languages else [])
     return "\n".join(lines)

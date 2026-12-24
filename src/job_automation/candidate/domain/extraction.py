@@ -10,7 +10,7 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 from job_automation.candidate.domain.dates import EducationEndStatus, in_order, iso_date
-from job_automation.candidate.domain.intake import ExtractedResume, without_invalid
+from job_automation.candidate.domain.intake import ExtractedExperience, ExtractedResume, without_invalid
 from job_automation.candidate.domain.models import (
     Candidate,
     Location,
@@ -83,8 +83,14 @@ def checked_extraction(payload: ExtractedResume, *, source_text: str) -> Extract
     return checked
 
 
+_YEARS = re.compile(r"\b(?:19|20)\d\d\s*(?:[–—-]|to)\s*(?:(?:19|20)\d\d|present|current|now)\b", re.IGNORECASE)
+
+
 def position_location(raw: str | None) -> PositionLocation | None:
-    """"remote", or the stated city, region and country."""
+    """"remote", or the stated city, region and country. Of a whole "2024 – 2025 | Oslo, Norway" line, the place."""
+    if raw and _YEARS.search(raw):
+        parts = [part for part in raw.split("|") if not _YEARS.search(part)]
+        raw = next((part for part in parts if "," in part or "remote" in part.casefold()), None)
     text = " ".join(_WORKPLACE.sub("", raw or "").split()).strip(" ,|-–—·/")
     if "remote" in re.split(r"\s*[,(|/)–—-]\s*", text.casefold()):
         return "remote"
@@ -102,10 +108,15 @@ def _span(start: str | None, end: str | None) -> dict[str, str | None]:
 
 
 
+def _has_title(role: ExtractedExperience) -> bool:
+    """An activity without a role has its place and dates where the title goes: it is shown, but it is not a job."""
+    return not _YEARS.search(role.title)
+
+
 def _employment(payload: ExtractedResume) -> list[dict[str, object]]:
     """Positions grouped under the employer they name."""
     employers: dict[str, tuple[str, list[object]]] = {}
-    for role in payload.experience:
+    for role in filter(_has_title, payload.experience):
         ongoing = (role.end_date or "").strip().casefold() in {"present", "current", "now"}
         dates = _span(role.start_date, role.end_date)
         employers.setdefault(match_text(role.company), (role.company, []))[1].append({
@@ -146,6 +157,9 @@ def map_extracted_resume(payload: ExtractedResume) -> Candidate:
             "projects": [
                 {**project.model_dump(), "tech_stack": ", ".join(project.skills) or None}
                 for project in payload.projects
+            ] + [
+                {"name": role.company, "description": role.title, "highlights": role.highlights}
+                for role in payload.experience if not _has_title(role)
             ],
             "skills": _skills(payload), "education": _education(payload),
             "credentials": [{**held.model_dump(), "date": iso_date(held.date)} for held in payload.credentials],

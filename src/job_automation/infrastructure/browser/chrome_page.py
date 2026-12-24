@@ -204,7 +204,8 @@ class ChromePage:
         for row in raw["fields"]:
             if row["kind"] == "combobox":
                 field_id = row["id"]
-                options = await self._options(field_id) if probe and row["visible"] else ()
+                known = self._offered.get(field_id, ())  # read before the check appeared
+                options = (await self._options(field_id) if probe else known) if row["visible"] else ()
                 value, shown = self._picked.get(field_id, ("", ""))
                 if shown and shown == row["value"]:  # a compact display ("+1") reads back as the pick
                     row["value"] = value

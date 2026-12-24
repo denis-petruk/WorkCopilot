@@ -69,7 +69,7 @@ def test_what_only_the_owner_knows_is_listed_at_submit_and_never_asked_or_sent(
 ) -> None:
     rig = run_rig(monkeypatch, tmp_path, extra=_SALARY + _HUMAN)
     assert rig.run().ok
-    left = "What is your current salary? → left for you, your profile doesn’t say"
+    left = "What is your current salary? → left for you, the app has no answer"
     assert rig.owner.handovers == [(WROTE, left, CAPTCHA)]
     assert "pay" not in rig.pages[0].values and rig.pages[0].values["fn"]
     assert not any("salary" in text for text in rig.wire.requests)
@@ -77,7 +77,7 @@ def test_what_only_the_owner_knows_is_listed_at_submit_and_never_asked_or_sent(
 
 @pytest.mark.parametrize(("said", "listed"), [
     ("true", ("I certify that this is true. → ticked", WROTE)),
-    ("", (WROTE, "I certify that this is true. → left for you, your profile doesn’t say")),
+    ("", (WROTE, "I certify that this is true. → left for you, the app has no answer")),
 ])  # fmt: skip
 def test_a_statement_the_model_agrees_to_is_the_first_thing_the_owner_reads(
     said: str, listed: tuple[str, ...], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -248,7 +248,7 @@ def test_postings_are_read_three_at_a_time_and_kept_in_order(monkeypatch: pytest
         with lock:
             now[0] -= 1
         # a job that asks for what the owner lacks is ruled out, whichever answer comes first
-        return reply({"content": json.dumps({"required_skills": [{"name": "Cobol"}]})}) if "Team 2." in text else None
+        return reply({"content": json.dumps({"required_skills": [{"name": "Team"}]})}) if "Team 2." in text else None
 
     rig.wire.fault = together
     rig.owner.decisions = [False] * 7

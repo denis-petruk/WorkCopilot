@@ -2,6 +2,17 @@
 
 This is my diary of the project: what changed and why. Newest first. The longer reasoning is in [decisions](docs/decisions.md), and open defects are in [known issues](docs/known-issues.md).
 
+## 2026-12-24: what the first run of the short version showed
+
+I ran it on my own résumé. Three of 20 postings got documents, and only one fitted me. I sent none.
+
+- **Answers were lost on a form with an "are you human" check.** The check appears a few seconds after the page opens, and from then on the app forgot the options of every dropdown. It now keeps what it read before. It still never touches the check.
+- **A form request that finds NVIDIA busy is sent once more.** Before, all its fields stayed empty, and the page wrongly said that my profile has no answer.
+- **A skill counts as required only when a line of the posting names it.** The model copied skills from my résumé into the list of what the job asks for, so a security job looked like a match.
+- **Years in machine learning, security, mobile or DevOps count only jobs with that in the title.** Code adds them up. The model counted every job.
+- **A résumé is filled up to one page.** Before, every job was cut to the same number of lines, which left one line each. Now the longest entry gives up a line first.
+- **A line of place and dates is no job title and no city.** An activity without a role is shown under projects and adds no years of work.
+
 ## 2026-12-23: no question about the right to work
 
 - **The page no longer asks if I may work in my country, or if I need a sponsor.** The app assumes yes and no. The forms and the job filter use the same rule, and the answer is still marked as assumed before Submit. *Why:* for most people the answer is the obvious one. *Risk:* a person on a limited permit who does not say so gets a wrong answer. On copies of 300 forms that was 236 forms. See [decision 32](docs/decisions.md#32-the-page-does-not-ask-about-the-right-to-work).

@@ -31,7 +31,7 @@ from job_automation.forms.domain.rules import PostingContext, match_option, opti
 from job_automation.forms.ports import UNFILLABLE, FormOpenWriterPort, OpenResponseRequest, PageError, PagePort
 from job_automation.jobs.domain.models import Job
 from job_automation.shared.countries import time_zone
-from job_automation.shared.llm import LLMError
+from job_automation.shared.llm import LLMError, LLMUnavailable
 from job_automation.tailoring.domain.documents import DocumentPair, without_contact_header
 
 _MOUNT_ROUNDS = 3  # an answer can open another question, and that one another
@@ -188,7 +188,10 @@ class FormService:
             facts=candidate_facts(run.candidate, run.posting),
         )
         try:
-            drafts = await writer.draft(request)
+            try:
+                drafts = await writer.draft(request)
+            except LLMUnavailable:  # busy: an empty form costs the owner more than another wait
+                drafts = await writer.draft(request)
         except LLMError:
             return
         for question in questions:

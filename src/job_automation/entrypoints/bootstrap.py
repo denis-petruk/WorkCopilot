@@ -246,7 +246,7 @@ def open_run(
         )  # fmt: skip
         return (*answered, *(
             item if item == CAPTCHA
-            else f"{shorten(item, 120, placeholder='…')} → left for you, your profile doesn’t say" for item in blank
+            else f"{shorten(item, 120, placeholder='…')} → left for you, the app has no answer" for item in blank
         ))  # fmt: skip
 
     return RunPorts(

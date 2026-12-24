@@ -159,6 +159,14 @@ def test_any_profile_becomes_one_page_with_most_lines_for_the_newest_job(size: t
     assert "BSc, Harbor College (2015)" in text
 
 
+def test_the_page_is_filled_before_a_job_is_cut_to_one_line() -> None:
+    evidence = select_evidence(_large(4, 6, 25, 2, 60), frozenset(), TODAY)
+    text = render_resume(evidence, "Coordinator. " * 12, [p.highlights[:4] for p in evidence.positions])
+    counts = [text.count(f"- J{n}B") for n in range(4)]
+    assert counts[0] >= 3 and sum(counts) >= 8
+    assert len(PdfReader(io.BytesIO(render_resume_pdf(text))).pages) == 1
+
+
 def test_a_project_without_highlights_shows_its_description() -> None:
     project = {"project_id": "p1", "name": "Tide Table", "description": "Answers tide questions.",
                "highlights": [], "tech_stack": "Python, SQLite"}  # fmt: skip

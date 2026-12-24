@@ -186,6 +186,26 @@ def test_nothing_is_clicked_while_a_challenge_shows() -> None:
     _run(scenario, html)
 
 
+def test_options_read_before_a_challenge_appears_are_kept() -> None:
+    html = """
+    <label id="L" for="zone">Time zone</label>
+    <input id="zone" role="combobox" aria-labelledby="L" aria-controls="lb" onclick="window.clicks++; lb.hidden=false">
+    <div id="lb" hidden><div role="option">Eastern Time</div><div role="option">Pacific Time</div></div>
+    <script>window.clicks = 0;</script>
+    """
+
+    async def scenario(tab: Any, page: ChromePage) -> None:
+        for _ in range(2):
+            snapshot = await page.snapshot()
+            (field,) = snapshot.fields
+            assert (field.kind, field.options) == ("select", ("Eastern Time", "Pacific Time"))
+            await tab.evaluate("() => document.body.insertAdjacentHTML('beforeend', '<div class=cf-turnstile>?</div>')",
+                               isolated_context=False)
+        assert detect_challenge(snapshot) and await tab.evaluate("() => window.clicks", isolated_context=False) == 1
+
+    _run(scenario, html)
+
+
 def test_greenhouse_destination_must_keep_selected_origin_and_posting() -> None:
     selected = "https://job-boards.greenhouse.io/test-board/jobs/123"
     other_origin = "https://unrelated.example.test/test-board/jobs/123"

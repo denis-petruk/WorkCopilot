@@ -69,10 +69,23 @@ Intro Workshop - Example Institute, expected 2027"""
         ("Remote", "remote"),
         ("Remote sensing lab", Location(city="Remote sensing lab")),
         (None, None),
+        ("2024 – 2025 | Early-stage startup", None),
+        ("2021 - Present", None),
+        ("Hamilton, Ontario | 2025 – Present", Location(city="Hamilton", region="Ontario")),
+        ("2021 to 2022 | Remote", "remote"),
     ],
 )
 def test_a_position_location_is_read_as_written(raw: str | None, stored: object) -> None:
     assert position_location(raw) == stored
+
+
+def test_an_activity_with_a_place_and_dates_for_a_title_is_shown_but_is_no_job() -> None:
+    entries = [_role("Toronto, ON | 2022 – 2024", "Harbor Student Club") | {"highlights": ["Ran 3 workshops"]}, _DATA]
+    profile = map_extracted_resume(ExtractedResume.model_validate({"experience": entries}))
+    assert [job.company for job in profile.employment] == ["Harbor Mills"]
+    assert [(p.name, p.description, p.highlights) for p in profile.projects] == [
+        ("Harbor Student Club", "Toronto, ON | 2022 – 2024", ["Ran 3 workshops"])
+    ]
 
 
 def test_a_project_keeps_its_skills_as_its_tool_line() -> None:

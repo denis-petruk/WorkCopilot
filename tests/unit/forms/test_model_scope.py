@@ -19,7 +19,7 @@ from job_automation.forms.domain.page import FormField
 from job_automation.forms.domain.rules import PostingContext
 from job_automation.forms.ports import OpenResponseRequest
 from job_automation.shared.llm import LLMUnavailable
-from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _select, _sync, confirmed_answer
+from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _select, _sync, _Writer, confirmed_answer
 from tests.support.html_page import HtmlPage
 from tests.support.sample_data import build_candidate, make_pair, sample_forms_candidate
 
@@ -235,6 +235,20 @@ async def test_a_writer_that_is_not_available_leaves_the_question_to_the_owner(t
     rig = _Rig(tmp_path)
     rig.service.open_writer = Down()
     assert await rig.fill(HtmlPage([_form(_WHY, final=True)])) == ("Why us?",)
+
+
+@_sync
+async def test_a_busy_writer_is_asked_once_more(tmp_path: Path) -> None:
+    class Busy(_Writer):
+        async def draft(self, request: OpenResponseRequest) -> dict[str, str]:
+            answers = await super().draft(request)
+            if len(self.requests) == 1:
+                raise LLMUnavailable("busy")
+            return answers
+
+    rig = _Rig(tmp_path)
+    rig.service.open_writer = writer = Busy({})
+    assert await rig.fill(HtmlPage([_form(_WHY, final=True)])) == () and len(writer.requests) == 2
 
 
 @_sync
