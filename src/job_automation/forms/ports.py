@@ -13,7 +13,7 @@ PageErrorCode = Literal[
     "field_ambiguous", "field_missing", "option_not_found", "option_not_selected",
     "unexpected_destination", "navigation_rejected",
 ]  # fmt: skip
-PageStep = Literal["snapshot", "fill", "upload", "navigate"]
+PageStep = Literal["snapshot", "fill", "upload", "navigate", "submit"]
 
 
 class PageError(Exception):
@@ -33,7 +33,7 @@ UNFILLABLE: Final[tuple[str, ...]] = ("option_not_found", "option_not_selected",
 
 
 class PagePort(Protocol):
-    """One open form. There is no way to submit it: only the owner clicks that."""
+    """One open form. ``submit`` is for auto submit only, which the owner has to turn on."""
 
     async def snapshot(self) -> PageSnapshot: ...
     async def fill(self, field_id: str, value: str) -> None:
@@ -44,6 +44,9 @@ class PagePort(Protocol):
         """Remember the page before the owner clicks Submit: ``submitted`` accepts only what appears later."""
         ...
     async def submitted(self) -> bool: ...
+    async def submit(self) -> None:
+        """Click the form's one Submit button. Raises: PageError"""
+        ...
 
 
 class OpenResponseRequest(BaseModel):

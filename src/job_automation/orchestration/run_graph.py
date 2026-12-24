@@ -78,7 +78,7 @@ async def _ask_owner(run: RunContext, stop: dict[str, Any]) -> bool:
     assert documents is not None
     if stop["stop"] == "approve":
         return await person.approve(job, documents, run.sent_to_company(job))
-    said_sent = await person.hand_over(job, stop["recheck"], run.submitted)
+    said_sent = await person.hand_over(job, stop["recheck"], run.submitted, run.submit)
     return said_sent or await run.submitted()  # the page has the last word: never apply twice
 
 

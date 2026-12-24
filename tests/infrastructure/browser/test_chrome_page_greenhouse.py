@@ -545,3 +545,23 @@ def test_every_test_browser_is_launched_offline() -> None:
         if re.search(r"runtime\.chromium\.launch\(", line)
     ]
     assert launches and [name for name, line in launches if "args=OFFLINE_ARGS" not in line] == []
+
+
+@pytest.mark.parametrize(("buttons", "error"), [
+    ("<button>Attach</button><button type=submit>Submit application</button>", ""),
+    ("<button type=submit>Submit application</button><button type=submit>Submit</button>", "field_ambiguous"),
+    ("<button type=submit>Submit and create an account</button>", "field_missing"),
+    ("<button type=submit hidden>Submit</button>", "field_missing"),
+])  # fmt: skip
+def test_auto_submit_clicks_the_one_submit_button_or_nothing(buttons: str, error: str) -> None:
+    html = f"<form onsubmit=\"document.body.append('Thank you for applying'); return false\">{buttons}</form>"
+
+    async def scenario(tab: Any, page: ChromePage) -> tuple[str, bool]:
+        await page.arm_confirmation()
+        try:
+            await page.submit()
+        except PageError as exc:
+            return exc.code, await page.submitted()
+        return "", await page.submitted()
+
+    assert _run(scenario, html) == (error, not error)

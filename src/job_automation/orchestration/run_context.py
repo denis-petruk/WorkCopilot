@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from typing import Final, Literal
 
+from job_automation.forms.domain.page import detect_challenge
 from job_automation.forms.ports import PageError, PagePort
 from job_automation.jobs.domain.models import Job, ProviderPosting
 from job_automation.jobs.domain.policies import same_application
 from job_automation.orchestration.run_edges import OutcomeRecord, OutcomeStatus, maybe_sent
 from job_automation.orchestration.run_ports import Documents, RunEvent, RunPorts
 
+CONFIRM_LOOKS, CONFIRM_PAUSE_S = 40, 0.5  # a site takes some seconds to answer
 _CODE: Final = re.compile(r"[A-Za-z0-9_]{1,40}(:[A-Za-z0-9_.,-]{1,80}){0,3}")
 
 
@@ -28,6 +31,7 @@ class RunContext:
     page: PagePort | None = None
     form: AsyncExitStack[bool | None] = field(default_factory=AsyncExitStack)
     handed_over: Job | None = None  # its form is with the owner, who may already have pressed Submit
+    sent_for_owner: bool = False  # auto submit clicked, and the site confirmed it
 
     def say(
         self, kind: Literal["searching", "posting", "documents", "form", "waiting", "submitted", "skipped"],
@@ -65,8 +69,24 @@ class RunContext:
         except PageError:  # the owner may have closed the window
             return False
 
+    async def submit(self) -> bool:
+        """Auto submit: one click, and whether the site confirmed it. If not, the owner takes over."""
+        try:
+            if self.page is None or detect_challenge(await self.page.snapshot()):
+                return False
+            await self.page.submit()
+        except PageError:
+            return False
+        for _ in range(CONFIRM_LOOKS):
+            if await self.submitted():
+                self.sent_for_owner = True
+                return True
+            await asyncio.sleep(CONFIRM_PAUSE_S)
+        return False
+
     async def close_form(self) -> None:
         form, self.form, self.page, self.handed_over = self.form, AsyncExitStack(), None, None
+        self.sent_for_owner = False
         await form.aclose()
 
 

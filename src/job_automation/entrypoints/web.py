@@ -15,6 +15,7 @@ import sys
 import threading
 import webbrowser
 from collections.abc import Callable
+from dataclasses import asdict
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -89,6 +90,7 @@ class Server(ThreadingHTTPServer):
             "key": self.owner.key.where,
             "chrome": chrome_found(),
             "outdated": self.owner.outdated,
+            "switches": asdict(self.run.switches),
             "run": self.run.state(),
             "decision": self.run.person.decision() if self.run.active else None,
         }
@@ -255,6 +257,11 @@ class _Handler(BaseHTTPRequestHandler):
             return self._change(changes[path])
         if path == "/api/stop":
             server.run.stop()
+        elif path == "/api/switches":  # also during a search: it counts from the next stop
+            review, auto_submit = data["review"], data["auto_submit"]
+            if not isinstance(review, bool) or not isinstance(auto_submit, bool):
+                raise ValueError("switch")
+            server.run.switches.review, server.run.switches.auto_submit = review, auto_submit
         elif path == "/api/answer":
             server.run.person.answer(str(data["id"]), str(data["answer"]))
         else:

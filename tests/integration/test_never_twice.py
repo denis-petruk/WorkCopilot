@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
+from job_automation.orchestration import run_context
 from job_automation.shared.errors import PersistenceError
 from tests.support.run_rig import SENT, RunRig, run_rig
 
@@ -144,3 +145,25 @@ def test_the_same_job_listed_twice_is_applied_to_once(monkeypatch: pytest.Monkey
     rig.rows[1].update(title=rig.rows[0]["title"], content=rig.rows[0]["content"])
     assert rig.run().ok
     assert len(rig.owner.handovers) == 1 and sorted(rig.latest()) == [SENT, ("skipped", "REPEAT_APPLICATION")]
+
+
+@pytest.mark.parametrize("confirms", [True, False])
+def test_auto_submit_clicks_once_and_believes_only_a_confirmation(
+    confirms: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(run_context, "CONFIRM_PAUSE_S", 0)
+    rig = run_rig(monkeypatch, tmp_path)
+    rig.owner.auto_submit = True
+    rig.owner.at_submit = lambda: setattr(rig.pages[-1], "confirms", confirms)
+    assert rig.run().ok
+    assert rig.pages[-1].clicks == 1
+    assert rig.latest() == [("applied", "AUTO_SUBMITTED") if confirms else ("parked", "NOT_SUBMITTED")]
+    assert [e.text for e in rig.events if e.kind == "submitted"] == (["Sent for you."] if confirms else [])
+    _again(rig)
+
+
+def test_auto_submit_never_clicks_past_a_human_check(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(run_context, "detect_challenge", lambda snap: True)
+    rig = run_rig(monkeypatch, tmp_path)
+    rig.owner.auto_submit = True
+    assert rig.run().ok and rig.pages[-1].clicks == 0

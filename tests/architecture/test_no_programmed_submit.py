@@ -1,4 +1,4 @@
-"""Only the owner clicks Submit: every way the source can act on a page control is listed here."""
+"""Submit is clicked in one place, for auto submit only. Every way to act on a page control is listed here."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ def _calls(tree: ast.AST, function: str = "") -> Iterator[tuple[str, str, ast.Ca
         yield from _calls(node, inside)
 
 
-def test_nothing_can_click_the_final_submit_button() -> None:
+def test_only_auto_submit_can_click_the_final_submit_button() -> None:
     found: set[tuple[str, str, str]] = set()
     for path in SOURCE.rglob("*.py"):
         text = path.read_text(encoding="utf-8")
@@ -34,4 +34,5 @@ def test_nothing_can_click_the_final_submit_button() -> None:
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 assert not _IN_PAGE.search(node.value), path.name
-    assert found == {("chrome_page.py", function, method) for function, method in _ALLOWED}
+    auto_submit = {("chrome_page.py", "submit", "click"), ("run_context.py", "submit", "submit")}
+    assert found == {("chrome_page.py", function, method) for function, method in _ALLOWED} | auto_submit

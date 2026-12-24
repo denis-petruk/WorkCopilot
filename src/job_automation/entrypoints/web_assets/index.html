@@ -98,8 +98,7 @@
     <section id="search-step" aria-labelledby="search-title" hidden>
       <h2 id="search-title">Find jobs</h2>
       <form id="search-form">
-        <p>It looks for the job titles on your résumé, in your country and remote. You read what it writes, and you press
-          Submit.</p>
+        <p>It looks for the job titles on your résumé, in your country and remote.</p>
         <button id="start">Find me jobs</button>
         <details><summary>Look for something else</summary>
           <label for="title">What kind of job?</label>
@@ -109,6 +108,18 @@
           <p class="hint" id="location-hint">Two letters mean a whole country plus remote, like CA or US. For one city, write Toronto, ON, CA.</p>
         </details>
       </form>
+    </section>
+
+    <section id="switches" aria-labelledby="switches-title" hidden>
+      <h2 id="switches-title">Where it stops for you</h2>
+      <div class="lines">
+        <label><input type="checkbox" id="review"><span>Show me each résumé and letter first</span></label>
+        <p class="hint">Off: it uses them unread, unless you already applied to that company.</p>
+        <label><input type="checkbox" id="auto-submit"><span>Press Submit for me</span></label>
+        <p class="hint">On: it sends the form in your name, with the model’s answers and any agreement in it. That can’t be
+          taken back. It still stops for you if an answer is missing or only assumed, or the site checks for humans.</p>
+        <p class="hint">Both go back to normal when you restart the app.</p>
+      </div>
     </section>
 
     <section id="more" aria-labelledby="more-title" hidden>

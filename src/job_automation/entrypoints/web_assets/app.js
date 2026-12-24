@@ -47,6 +47,12 @@ function render(now) {
   $("outdated").hidden = !state.outdated;
   if (running || state.step !== "ready") editing = editing === "key" && !running ? "key" : "";
   showStep(running ? "" : { key: "key", resume: "resume", details: "check" }[editing] || state.step);
+  $("switches").hidden = !running && !["check", "ready"].includes(state.step);
+  $("review").checked = state.switches.review;
+  $("auto-submit").checked = state.switches.auto_submit;
+  $("promise").textContent = state.switches.auto_submit
+    ? "It does the work above this line. Auto submit is on, so it also sends forms across it."
+    : "It does the work above this line. Only you send anything across it.";
   $("more").hidden = running || state.step !== "ready" || editing !== "";
   renderRun(run);
   renderDecision(state.decision);
@@ -172,6 +178,7 @@ const views = {
   handoff(d) {
     return ["Over to you: check it, then press Submit in Chrome", [
       el("p", {}, [d.title, d.company].filter(Boolean).join(" at ")),
+      ...(d.why ? [el("p", {}, d.why)] : []),
       ...(d.recheck.length ? [el("p", {}, "Check these in Chrome before you press Submit:"),
         el("ul", {}, ...d.recheck.map((name) => el("li", {}, name)))] : []),
       el("p", {}, "Go to Chrome and read every field. If it’s all true, press Submit there. This page will notice "
@@ -291,6 +298,11 @@ $("change-details").addEventListener("click", () => edit("details"));
 $("change-resume").addEventListener("click", () => edit("resume"));
 $("change-key").addEventListener("click", () => edit("key"));
 $("check-close").addEventListener("click", () => edit(""));
+
+for (const id of ["review", "auto-submit"]) {
+  $(id).addEventListener("change", () => act(async () => render(await call("/api/switches",
+    { review: $("review").checked, auto_submit: $("auto-submit").checked }))));
+}
 
 $("stop").addEventListener("click", () => act(async () => render(await call("/api/stop", {}))));
 

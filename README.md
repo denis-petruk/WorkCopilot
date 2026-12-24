@@ -2,11 +2,11 @@
 
 [![ci](https://github.com/denis-petruk/WorkCopilot/actions/workflows/ci.yml/badge.svg)](https://github.com/denis-petruk/WorkCopilot/actions/workflows/ci.yml)
 
-WorkCopilot runs on your computer and does the repetitive part of applying for jobs. It searches public Greenhouse job boards for postings you qualify for, writes a one-page résumé and a cover letter from facts you confirmed, and fills the application form in Chrome. You approve the documents, fill in what only you can answer, and click Submit yourself.
+WorkCopilot runs on your computer and does the repetitive part of applying for jobs. It searches public Greenhouse job boards for postings you qualify for, writes a one-page résumé and a cover letter from facts you confirmed, and fills the application form in Chrome. You approve the documents, fill in what only you can answer, and click Submit yourself. Two switches on the page can skip those stops.
 
 ![WorkCopilot mid-run: seven jobs drawn as blades, three of them crossing the red line](docs/images/hero.png)
 
-*Each blade is a job. It grows as the job gets found, written up and filled in. The red line is Submit, and only you can take a job across it. (Invented jobs.)*
+*Each blade is a job. It grows as the job gets found, written up and filled in. The red line is Submit, and only you can take a job across it, unless you turn on auto submit. (Invented jobs.)*
 
 [**Watch a full run in 90 seconds**](docs/images/flow.webm): upload, two questions, four applications. The model is live, the person and the jobs are invented. [What it proves, what failed on the way and what it doesn't prove](docs/proof.md).
 
@@ -17,7 +17,7 @@ WorkCopilot runs on your computer and does the repetitive part of applying for j
 3. Double-click `Start WorkCopilot.command` on macOS or `start-workcopilot.sh` on Linux. On Windows, `Start WorkCopilot.bat` runs it inside [WSL](https://learn.microsoft.com/windows/wsl/install).
 4. A page opens in your browser. Paste a free key from [build.nvidia.com](https://build.nvidia.com), upload your résumé, check your contacts, fill in your city and country, and press **Find me jobs**.
 
-Each job then stops twice: you read the documents, and you press Submit. **Stop here** works at any time. Filling a form can send what is typed, and your résumé, to the employer before you click Submit.
+Each job then stops twice: you read the documents, and you press Submit. Under **Where it stops for you** you can turn the first stop off and auto submit on, also during a search. Auto submit is off at every start. When it is on, the app presses Submit in your name, with the model's answers and any agreement in the form. It still stops for you when a field is empty, an answer is only assumed or the site checks for humans. **Stop here** works at any time. Filling a form can send what is typed, and your résumé, to the employer before you click Submit.
 
 ## Start from a clone
 
@@ -140,7 +140,7 @@ Full numbers: [latest results](evals/results/latest.md). Method and limits: [eva
 | Code filled the gaps in a letter with lines from the profile | Code drops what no fact supports and adds nothing | It reads less like a list, and 57 pairs of documents held 0 invented claims |
 | Every unknown field waited for me | My rules answer the simple ones | 36 open fields became 17 of 336 |
 | Each round read all 294 boards again | Each board is read once per search | 108 boards answered "too many requests" before, none do now |
-| The app could be allowed to click Submit | Only a person can | A wrong application cannot be taken back |
+| Nothing in the code could click Submit | A switch can, and it is off at every start | I wanted to try sending without a stop. A wrong application still cannot be taken back |
 
 [Decisions](docs/decisions.md) has all of them, with what I rejected and what each one costs.
 

@@ -81,7 +81,7 @@ These rows were about code that is gone: the form tool loop (S-4, 44e-2), reopen
 ## Settled on 2026-12-22
 
 - **R2-F18, searching without a named board:** confirmed. The live run read all 294 boards of the catalog.
-- **CR1-6, the final review switch keeping its Submit permission:** obsolete. No command can click Submit.
+- **CR1-6, the final review switch keeping its Submit permission:** obsolete. The switch for auto submit is kept in memory only and is off at every start.
 - **F29, bullets close to the original facts:** now intended. An unsupported bullet is cut back or left out ([decision 20](decisions.md#20-remove-what-is-untrue-rewrite-once-then-skip)).
 
 ## Deferred (paused or frozen for v1)

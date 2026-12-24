@@ -1,4 +1,4 @@
-"""Windowed Chrome behind ``PagePort`` for Greenhouse's own forms. Nothing here clicks Submit."""
+"""Windowed Chrome behind ``PagePort`` for Greenhouse's own forms. Only ``submit`` clicks Submit."""
 
 from __future__ import annotations
 
@@ -95,6 +95,7 @@ _PROBE_TIMEOUT_MS = 1500
 _SELECT_TIMEOUT_MS = 3000
 _PLACE_TIMEOUT_MS = 6000  # a geocoder answers slower than a fixed list
 _DONE = re.compile(r"thank you|application (was |has been )?(received|submitted|sent)", re.IGNORECASE)
+_SUBMIT = re.compile(r"^\s*submit(?: (?:my |your )?application)?\s*$", re.IGNORECASE)
 _DONE_URL = re.compile(r"confirm|thank", re.IGNORECASE)
 
 T = TypeVar("T")
@@ -332,6 +333,15 @@ class ChromePage:
     async def _done_lines(self) -> frozenset[str]:
         body = await _guard(self.page.inner_text("body"), "snapshot")
         return frozenset(normalize_label(line) for line in body.splitlines() if _DONE.search(line))
+
+    async def submit(self) -> None:
+        """Click the one Submit button of the form; none or several is an error."""
+        self._check_destination("submit")
+        buttons = self.page.get_by_role("button", name=_SUBMIT)
+        count = await _guard(buttons.count(), "submit")
+        if count != 1:
+            raise PageError("field_ambiguous" if count else "field_missing", "submit")
+        await _guard(buttons.click(timeout=_SELECT_TIMEOUT_MS), "submit")
 
     async def submitted(self) -> bool:
         """Whether a confirmation shows that was not there before the click. A closed page is an error, not "no"."""

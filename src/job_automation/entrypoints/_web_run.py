@@ -12,6 +12,7 @@ from typing import Any, Final
 
 from job_automation.entrypoints._owner import NotAllowed, plain_error
 from job_automation.entrypoints._search import Ending
+from job_automation.forms.application.service import needs_owner
 from job_automation.jobs.domain.models import Job
 from job_automation.orchestration.run_ports import Documents, RunEvent
 from job_automation.tailoring.domain.documents import preview_lines
@@ -21,6 +22,14 @@ _NOTES: Final = {
     "bullet_dropped": "Something about your work was left out because it couldn’t be checked.",
     "own_words": "One job uses your own lines, because the rewritten ones didn’t match your résumé.",
 }
+
+
+@dataclass
+class Switches:
+    """Which stops a run makes. Kept in memory only, so every start of the app has both again."""
+
+    review: bool = True
+    auto_submit: bool = False
 
 
 @dataclass
@@ -37,7 +46,8 @@ class _Stop:
 class WebPerson:
     """The two stops of an application, on the page. Answers arrive from the page's request threads."""
 
-    def __init__(self) -> None:
+    def __init__(self, switches: Switches | None = None) -> None:
+        self._switches = switches or Switches()
         self._open: _Stop | None = None
         self._ids = itertools.count(1)
         self._lock = threading.Lock()
@@ -86,6 +96,8 @@ class WebPerson:
             await asyncio.gather(*watching, return_exceptions=True)
 
     async def approve(self, job: Job, documents: Documents, sent_here: int) -> bool:
+        if not self._switches.review and not sent_here:  # a second job at one company is always shown
+            return True
         pair = documents.pair
         # a document that fails a serious check never gets here: its job was skipped
         notes = [note for flag, note in _NOTES.items() if flag in pair.resume.flags]
@@ -99,9 +111,18 @@ class WebPerson:
         return await self._wait(job, data, ("approve", "skip"), documents.files) == "approve"
 
     async def hand_over(
-        self, job: Job, recheck: Sequence[str], submitted: Callable[[], Awaitable[bool]]
+        self, job: Job, recheck: Sequence[str], submitted: Callable[[], Awaitable[bool]],
+        submit: Callable[[], Awaitable[bool]],
     ) -> bool:
-        data = {"kind": "handoff", "recheck": list(recheck)}
+        why = ""
+        if self._switches.auto_submit:
+            if needs_owner(recheck):
+                why = "Not sent for you: an answer is missing or only assumed, or the site checks for humans."
+            elif await submit():
+                return True
+            else:
+                why = "Not sent for you, or the site didn’t confirm it. Look in Chrome before you press Submit."
+        data = {"kind": "handoff", "recheck": list(recheck), "why": why}
         return await self._wait(job, data, ("submitted", "not_submitted"), {}, submitted) == "submitted"
 
 
@@ -116,7 +137,8 @@ class RunController:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._task: asyncio.Task[Ending] | None = None
         self._thread: threading.Thread | None = None
-        self.person = WebPerson()
+        self.switches = Switches()
+        self.person = WebPerson(self.switches)
         self._events: list[RunEvent] = []
         self._status, self._message = "idle", ""
 
@@ -128,7 +150,7 @@ class RunController:
         with self._lock:
             if self.active:
                 raise NotAllowed("It’s already looking.")
-            self.person, self._events, self._task = WebPerson(), [], None
+            self.person, self._events, self._task = WebPerson(self.switches), [], None
             self._status, self._message = "running", ""
             self._thread = threading.Thread(target=lambda: asyncio.run(self._drive(work)), daemon=True)
             self._thread.start()

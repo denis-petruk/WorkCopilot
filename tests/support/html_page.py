@@ -238,6 +238,9 @@ class HtmlPage:
         self.values[field_id] = Path(path).name
         self.values.update(self.autofill)
 
+    async def submit(self) -> None:
+        raise AssertionError("nobody turned auto submit on")
+
     async def arm_confirmation(self) -> None:
         return None
 

@@ -38,6 +38,8 @@ class ClickedPage(HtmlPage):
 
     armed: bool = False
     clicked_by_owner: bool = False
+    clicks: int = 0  # by auto submit
+    confirms: bool = True
     uploaded: list[bytes] = field(default_factory=list)
 
     async def upload(self, field_id: str, path: str) -> None:
@@ -49,7 +51,10 @@ class ClickedPage(HtmlPage):
         self.armed = True
 
     async def submitted(self) -> bool:
-        return self.armed and self.clicked_by_owner
+        return self.armed and (self.clicked_by_owner or self.clicks == 1 and self.confirms)
+
+    async def submit(self) -> None:
+        self.clicks += 1
 
 
 class Wire:
@@ -90,6 +95,7 @@ class Owner:
         self.decisions: list[bool] = []  # the next answers; then always approve
         self.click = True
         self.says_sent = True
+        self.auto_submit = False
         self.at_submit: Callable[[], None] = lambda: None
 
     async def approve(self, job: Job, documents: Documents, sent_here: int) -> bool:
@@ -98,11 +104,14 @@ class Owner:
         return self.decisions.pop(0) if self.decisions else True
 
     async def hand_over(
-        self, job: Job, recheck: Sequence[str], submitted: Callable[[], Awaitable[bool]]
+        self, job: Job, recheck: Sequence[str], submitted: Callable[[], Awaitable[bool]],
+        submit: Callable[[], Awaitable[bool]],
     ) -> bool:
         self.handovers.append(tuple(recheck))
         assert await submitted() is False  # nothing was clicked for the owner
         self.at_submit()
+        if self.auto_submit:
+            return await submit()
         if self.click:
             self.page().clicked_by_owner = True
         return self.says_sent

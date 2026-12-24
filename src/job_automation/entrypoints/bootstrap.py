@@ -14,7 +14,7 @@ from job_automation.candidate.domain.facts import facts_for_matching, rights
 from job_automation.candidate.domain.identity import candidate_identifiers
 from job_automation.candidate.domain.models import Candidate, home_country
 from job_automation.entrypoints.config import AppSettings
-from job_automation.forms.application.service import CAPTCHA, FormService
+from job_automation.forms.application.service import CAPTCHA, LEFT, FormService
 from job_automation.forms.ports import PageError, PagePort
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
 from job_automation.infrastructure.documents.pdf_writer import render_letter_pdf, render_resume_pdf
@@ -246,7 +246,7 @@ def open_run(
         )  # fmt: skip
         return (*answered, *(
             item if item == CAPTCHA
-            else f"{shorten(item, 120, placeholder='…')} → left for you, the app has no answer" for item in blank
+            else shorten(item, 120, placeholder="…") + LEFT for item in blank
         ))  # fmt: skip
 
     return RunPorts(

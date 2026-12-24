@@ -10,7 +10,7 @@ A prompt can be ignored, and a job description can contain instructions of its o
 
 - The app holds no site passwords and reads no mail. Contact details and hard identifiers are withheld or scrubbed before a request leaves ([section 2](#2-hard-pii-and-model-data), with its limits).
 - No model ever gets a submit tool, a CAPTCHA-bypass tool, arbitrary JavaScript execution, or shell access. No model gets any tool at all: it returns text, and code decides what happens with it.
-- The one step that cannot be undone, Submit, is always the person's. A legal answer the person has not given is left empty.
+- The one step that cannot be undone, Submit, is the person's unless they turn on auto submit, which is off at every start. Code presses it then, never a model. A legal answer the person has not given is left empty.
 
 ---
 

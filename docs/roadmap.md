@@ -19,6 +19,6 @@ What is left before I call v1 done. The areas match the ones in [known issues](k
 
 ## Not planned
 
-- A program that clicks Submit for you, or a model that can.
+- A model that can click Submit. Auto submit is code, behind a switch.
 - Solving or avoiding a CAPTCHA.
 - LinkedIn, as a source or a destination.

@@ -11,6 +11,7 @@ import pytest
 
 from job_automation.entrypoints._search import Ending
 from job_automation.entrypoints._web_run import RunController, WebPerson
+from job_automation.forms.application.service import ASSUMED, CAPTCHA, LEFT
 from job_automation.jobs.domain.models import Job
 from job_automation.orchestration.form_nodes import plain_reason
 from tests.support.web_rig import HOSTILE, Page, ScriptedRun, began, documents, serving
@@ -89,6 +90,54 @@ def test_stop_works_at_both_stops_and_the_page_says_so(page: Page, run: Scripted
     assert state["run"]["status"] == "finished" and state["run"]["message"].startswith("Stopped.")
 
 
+def _switched(page: Page, **on: bool) -> None:
+    page.server.run.stop()
+    page.server.run.join(10)
+    page.post("/api/switches", {"review": True, "auto_submit": False} | on)
+    page.post("/api/begin", {"title": "", "location": ""})
+
+
+def test_both_switches_start_safe_and_take_only_yes_or_no(page: Page) -> None:
+    safe = {"review": True, "auto_submit": False}
+    assert page.state()["switches"] == safe
+    assert page.request("POST", "/api/switches", {"review": "no", "auto_submit": True})[0] == 400
+    assert page.request("POST", "/api/switches", {"auto_submit": True})[0] == 400
+    assert page.state()["switches"] == safe
+
+
+def test_without_the_review_the_form_is_the_first_stop(page: Page, run: ScriptedRun) -> None:
+    _switched(page, review=False)
+    page.decision("handoff")
+    assert run.answers == [True] and run.auto_clicks == 0
+
+
+def test_a_second_job_at_one_company_is_shown_even_without_the_review(page: Page, run: ScriptedRun) -> None:
+    run.sent_here = 1
+    _switched(page, review=False, auto_submit=True)
+    page.decision("review")
+    assert run.auto_clicks == 0
+
+
+def test_with_both_switched_a_job_goes_out_without_a_stop(page: Page, run: ScriptedRun) -> None:
+    run.recheck = ("Notice period → Two weeks",)  # an answer of the model does not stop it
+    _switched(page, review=False, auto_submit=True)
+    page.server.run.join(10)
+    assert run.answers == [True, True] and run.auto_clicks == 1
+
+
+@pytest.mark.parametrize(("item", "confirms", "clicks"), [
+    (f"Why us?{LEFT}", True, 0), (f"Any non-compete? → No{ASSUMED}", True, 0), (CAPTCHA, True, 0),
+    ("Notice period → Two weeks", False, 1),  # clicked once, and the site did not confirm it
+])  # fmt: skip
+def test_auto_submit_hands_over_what_it_must_not_decide(
+    page: Page, run: ScriptedRun, item: str, confirms: bool, clicks: int
+) -> None:
+    run.recheck, run.confirms = (item,), confirms
+    _switched(page, review=False, auto_submit=True)
+    assert page.decision("handoff")["why"].startswith("Not sent for you")
+    assert run.auto_clicks == clicks
+
+
 def _finished(work: Any, *, stop: bool = False) -> dict[str, Any]:
     controller = RunController()
     controller.start(work)
@@ -145,7 +194,7 @@ def test_an_answer_does_not_wait_for_the_look_at_the_form() -> None:
             return False
 
         job = SimpleNamespace(posting=SimpleNamespace(company="Example Robotics", title="Developer"))
-        waiting = asyncio.create_task(person.hand_over(cast(Job, job), (), look))
+        waiting = asyncio.create_task(person.hand_over(cast(Job, job), (), look, look))
         await looking.wait()
         decision = person.decision()
         assert decision is not None

@@ -71,12 +71,12 @@ flowchart TD
 | `write` | Writes both documents and drops what no fact supports | `document_nodes.py` |
 | `approve` | **Stop one:** the person reads both | `document_nodes.py` |
 | `fill` | Fills the form and lists what stays empty | `form_nodes.py` |
-| `hand_over` | **Stop two:** the person presses Submit in Chrome | `form_nodes.py` |
+| `hand_over` | **Stop two:** the person presses Submit in Chrome, or auto submit does | `form_nodes.py` |
 | `record` | Stores how the job ended and closes its window | `form_nodes.py` |
 
 **Pace.** Every model port shares one clock in `shared/llm_retry.py`: requests start at least 1.6 seconds apart, because NVIDIA allows about 40 a minute. A 429 holds all of them back. An outage or Stop ends the reading at once.
 
-**No step can click Submit.** `hand_over` waits and reads the page. `tests/architecture/test_no_programmed_submit.py` lists every place the code can act on a page control.
+**Submit is clicked in one place.** `RunContext.submit` does it once, only when the person turned auto submit on (`Switches` in `_web_run.py`). An empty field, an assumed answer, a CAPTCHA or a missing confirmation goes to the person. Without the switch `hand_over` only waits and reads the page. `tests/architecture/test_no_programmed_submit.py` lists every place the code can act on a page control.
 
 **State.** `RunState` in `run_edges.py` carries keys, counters and the last answer. Postings, documents and the open page stay in `run_context.py`. The state lives in memory for one round. After a crash the job starts over, unless it was already at Submit.
 

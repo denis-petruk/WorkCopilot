@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -45,6 +45,7 @@ _LETTER = re.compile(r"\bcover[\s-]+letter\b", re.IGNORECASE)
 _RESUME = re.compile(r"\b(?:r[eé]sum[eé]|cv|curriculum vitae)\b", re.IGNORECASE)
 ASSUMED = " (assumed, not confirmed)"
 CAPTCHA = "The check that you are human"
+LEFT = " → left for you, the app has no answer"
 
 
 class FormUnusable(Exception):
@@ -53,6 +54,11 @@ class FormUnusable(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+def needs_owner(recheck: Sequence[str]) -> bool:
+    """Whether the list holds an empty field, an answer nobody confirmed or a CAPTCHA: never sent automatically."""
+    return any(item == CAPTCHA or item.endswith((LEFT, ASSUMED)) for item in recheck)
 
 
 @dataclass

@@ -111,6 +111,7 @@ class ScriptedRun:
         self.clicked = threading.Event()  # the owner pressed Submit in Chrome
         self.recheck: tuple[str, ...] = ("What salary do you expect?",)
         self.stopped = False
+        self.auto_clicks, self.confirms = 0, True  # by auto submit
         self.sent_here = 0  # applications this company already got
 
     def job(self) -> Job:
@@ -129,11 +130,15 @@ class ScriptedRun:
         async def clicked() -> bool:
             return self.clicked.is_set()
 
+        async def submit() -> bool:
+            self.auto_clicks += 1
+            return self.confirms
+
         try:
             self.answers.append(await person.approve(job, documents(), self.sent_here))
             if self.answers[-1]:
-                say(RunEvent("waiting", "The form is filled in. Check it and press Submit yourself.", **where))
-                self.answers.append(await person.hand_over(job, self.recheck, clicked))
+                say(RunEvent("waiting", "The form is filled in.", **where))
+                self.answers.append(await person.hand_over(job, self.recheck, clicked, submit))
                 say(RunEvent("submitted", "You sent it.", **where))
         except asyncio.CancelledError:
             self.stopped = True

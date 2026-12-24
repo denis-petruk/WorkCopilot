@@ -43,13 +43,14 @@ async def fill(run: RunContext, state: RunState) -> dict[str, Any]:
     # from here on it may have been sent: a crash or a stop never offers the posting again
     run.persist(item, "parked", UNCONFIRMED)
     run.handed_over = item
-    run.say("waiting", "The form is filled in. Check it and press Submit yourself.", item)
+    run.say("waiting", "The form is filled in.", item)
     return {"recheck": list(recheck)}
 
 async def hand_over(run: RunContext, state: RunState) -> dict[str, Any]:
-    """Stop two. Nothing here clicks: only the owner sends an application."""
+    """Stop two: the owner sends the application, or auto submit does when they turned it on."""
     sent = interrupt({"stop": "submit", "job": state["ranked"][0], "recheck": state["recheck"]})
-    return {"outcome": ("applied", "OWNER_SUBMITTED") if sent is True else ("parked", "NOT_SUBMITTED")}
+    by = "AUTO_SUBMITTED" if run.sent_for_owner else "OWNER_SUBMITTED"
+    return {"outcome": ("applied", by) if sent is True else ("parked", "NOT_SUBMITTED")}
 
 async def record(run: RunContext, state: RunState) -> dict[str, Any]:
     """Store how the job ended, close its window and move on."""
@@ -59,7 +60,7 @@ async def record(run: RunContext, state: RunState) -> dict[str, Any]:
     run.persist(item, status, reason)
     run.statuses.append(status)
     if status == "applied":
-        run.say("submitted", "You sent it.", item)
+        run.say("submitted", "Sent for you." if run.sent_for_owner else "You sent it.", item)
     else:
         run.say("skipped", plain_reason(reason), item)
     await run.close_form()

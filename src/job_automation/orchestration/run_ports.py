@@ -45,9 +45,13 @@ class Person(Protocol):
         ...
 
     async def hand_over(
-        self, job: Job, recheck: Sequence[str], submitted: Callable[[], Awaitable[bool]]
+        self, job: Job, recheck: Sequence[str], submitted: Callable[[], Awaitable[bool]],
+        submit: Callable[[], Awaitable[bool]],
     ) -> bool:
-        """Wait until the owner has pressed Submit in Chrome (``submitted`` reads the page) or says they did not."""
+        """Wait until the owner has pressed Submit in Chrome (``submitted`` reads the page) or says they did not.
+
+        ``submit`` presses it for them. It is called only when they turned auto submit on.
+        """
         ...
 
 
