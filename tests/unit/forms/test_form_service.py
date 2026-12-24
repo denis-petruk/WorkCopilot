@@ -6,9 +6,11 @@ from pathlib import Path
 
 import pytest
 
+from job_automation.candidate.domain.models import Education
 from job_automation.forms.application.service import CAPTCHA, FormUnusable
 from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge
-from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _sync, _values
+from job_automation.forms.ports import PageError
+from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _select, _sync, _values
 from tests.support.html_page import HtmlPage
 
 _RC = '<iframe src="https://www.google.com/recaptcha/api2/anchor"></iframe>'
@@ -54,6 +56,49 @@ async def test_a_question_that_an_answer_opens_is_answered_too(rig: _Rig) -> Non
 
     page = Growing([_form(*_KNOWN, final=True)])
     assert await rig.fill(page) == () and page.values["late"] == rig.candidate.personal_info.last_name
+
+
+_SCHOOLS = [
+    Education(institution="Zorin Lyceum", program="Secondary Education", start_date="2019", end_date="2021"),
+    Education(institution="Example College", program="Programming", start_date="2022-09", end_date="2024-04"),
+]
+
+
+@pytest.mark.parametrize(("listed", "school"), [("Example College", "Example College"), ("Zorin Lyceum", "Other")])
+@_sync
+async def test_the_latest_school_and_its_dates_are_filled_in(rig: _Rig, listed: str, school: str) -> None:
+    class Listed(HtmlPage):
+        async def fill(self, field_id: str, value: str) -> None:
+            if field_id == "sc" and value not in (listed, "Other"):
+                raise PageError("option_not_found", "fill", field_id)
+            await super().fill(field_id, value)
+
+    rig.candidate = rig.candidate.model_copy(update={"education": _SCHOOLS})
+    page = Listed([_form(
+        *_KNOWN, _select("sc", "School", [listed, "Other"], blank="Select..."),
+        _select("sm", "Start date month", ["April", "September"], blank="Select..."), _field("sy", "Start date year"),
+        _select("em2", "End date month", ["April", "September"], blank="Select..."), _field("ey", "End date year"),
+        final=True,
+    )])  # fmt: skip
+    assert await rig.fill(page) == () and rig.writer.requests == []
+    filled = await _values(page)
+    assert [filled[i] for i in ("sc", "sm", "sy", "em2", "ey")] == [school, "September", "2022", "April", "2024"]
+
+
+@_sync
+async def test_answers_lost_when_the_site_draws_the_form_anew_are_typed_again(rig: _Rig) -> None:
+    class Redrawn(HtmlPage):
+        lost = False
+
+        async def snapshot(self) -> PageSnapshot:
+            if self.values.get("why") and not self.lost:  # the uploaded résumé has arrived
+                self.lost = True
+                del self.values["why"]
+            return await super().snapshot()
+
+    page = Redrawn([_form(*_KNOWN, _field("why", "Why do you want this job?"), final=True)])
+    assert await rig.fill(page) == () and page.lost
+    assert (await _values(page))["why"] == "Drafted text."
 
 
 @_sync

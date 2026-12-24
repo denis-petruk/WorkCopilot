@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from datetime import date, timedelta
 
 from job_automation.candidate.domain.facts import facts_for_matching, months_worked
-from job_automation.candidate.domain.models import Candidate, Location, Position, home_country
+from job_automation.candidate.domain.models import Candidate, Education, Location, Position, home_country
 from job_automation.forms.domain.fill import is_eeo, without_employer
 from job_automation.forms.domain.page import FormField
 from job_automation.forms.domain.pay import is_pay_expectation
@@ -160,10 +160,14 @@ def _heard(field: FormField, employer: str) -> str | None:
     return next((found[0] for found in hits if len(found) == 1), None)
 
 
+def _latest_school(candidate: Candidate) -> Education | None:
+    return max(candidate.education, key=lambda e: e.end_date or e.start_date or "", default=None)
+
+
 def _history(label: str, section: str, candidate: Candidate) -> str | None:
-    """The dates of the latest job or the only school, for the boxes under "Company name" or "School"."""
-    latest, schools = _latest_job(candidate), candidate.education
-    entry = (latest[1] if latest else None) if section == "job" else schools[0] if len(schools) == 1 else None
+    """The dates of the latest job or school, for the boxes under "Company name" or "School"."""
+    latest = _latest_job(candidate)
+    entry = (latest[1] if latest else None) if section == "job" else _latest_school(candidate)
     if entry is None:
         return None
     if label == "current role":
@@ -187,6 +191,9 @@ def code_answer(
         if field.kind != "checkbox" or field.options:
             return answer
         return Answer("true", answer.assumed) if answer.value == "Yes" else None  # a lone box: tick it or leave it
+    elif re.fullmatch(r"school(?: name)?\W*", normalize_label(field.label)):
+        school = _latest_school(candidate)
+        return Answer(school.institution, otherwise="Other") if school and school.institution else None
     else:
         opened = [re.match(r"(company name|title)|school|degree|discipline", normalize_label(f.label)) for f in above]
         section = next(("job" if m[1] else "school" for m in reversed(opened) if m), "")

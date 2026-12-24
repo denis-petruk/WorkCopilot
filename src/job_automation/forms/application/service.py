@@ -68,6 +68,7 @@ class _Filling:
     told: list[tuple[str, str]] = field(default_factory=list)  # question, answer: for the owner to check
     wanted: dict[str, str | None] = field(default_factory=dict)  # this page: what was put in each field
     left: set[str] = field(default_factory=set)  # this page: fields that refused their value
+    given: dict[str, tuple[FormField, list[str]]] = field(default_factory=dict)  # each question and its answer
 
 
 def _fields_of(question: FormField, snap: PageSnapshot) -> list[FormField]:
@@ -120,6 +121,10 @@ class FormService:
                     continue
                 if found := code_answer(question, asked[:number], run.candidate, run.posting):
                     typed = await self._put(run, snap, question, [found.value])
+                    if not typed and found.otherwise:  # a type-ahead over a fixed list, such as the schools
+                        run.left -= {f.id for f in _fields_of(question, snap)}
+                        if typed := await self._put(run, snap, question, [found.otherwise]):
+                            run.told.append((question_text(question), found.otherwise))
                     if typed and (found.assumed or is_sensitive(question.label)):
                         run.told.append((question_text(question), found.value + (ASSUMED if found.assumed else "")))
             snap = await run.page.snapshot()
@@ -129,8 +134,21 @@ class FormService:
         ]) if may_ask(q, run.posting.employer)]
         if questions and self.open_writer is not None and run.resume_text:
             await self._ask(run, self.open_writer, questions, snap)
-            snap = await run.page.snapshot()
+            snap = await self._refill(run, await run.page.snapshot())
         return snap
+
+    async def _refill(self, run: _Filling, snap: PageSnapshot) -> PageSnapshot:
+        """Type again what the page lost: a site may draw its form anew once the résumé has reached it."""
+        now, lost = as_questions(snap.fields), False
+        for old, chosen in list(run.given.values()):
+            same = [q for q in now if q.id == old.id] or [q for q in now if question_text(q) == question_text(old)]
+            if len(same) != 1 or chosen == ["false"]:  # two with one name: which is which is not known
+                continue
+            fields = _fields_of(same[0], snap)
+            if all(f.value.strip() in ("", "false") and f.id not in run.left for f in fields):
+                await self._put(run, snap, same[0], chosen)
+                lost = True
+        return await run.page.snapshot() if lost else snap
 
     @staticmethod
     async def _upload(run: _Filling, snap: PageSnapshot) -> PageSnapshot:
@@ -161,6 +179,7 @@ class FormService:
     async def _put(self, run: _Filling, snap: PageSnapshot, question: FormField, chosen: list[str]) -> bool:
         """Type the answer, or tick the button or boxes that say it. False when the page did not take it."""
         targets, value = [question], chosen[0]
+        run.given[question.group or question.id] = question, chosen
         if question.group:
             targets = [f for f in _fields_of(question, snap) if option_of(f) in chosen]
             value = "true"

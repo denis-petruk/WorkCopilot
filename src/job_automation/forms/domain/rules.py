@@ -40,6 +40,7 @@ class PostingContext:
 class Answer:
     value: str
     assumed: bool = False  # it follows from a rule; neither the owner nor the résumé said it
+    otherwise: str = ""  # the option for a value the form's own list does not have
 
 
 def match_option(value: str, options: Sequence[str]) -> str | None:
