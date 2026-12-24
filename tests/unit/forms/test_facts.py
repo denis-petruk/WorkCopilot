@@ -21,6 +21,7 @@ from job_automation.forms.domain.profile_answers import (
     too_many_years,
 )
 from job_automation.forms.domain.rules import PostingContext
+from job_automation.shared.countries import time_zone
 from tests.support.forms_rig import _authorization, confirmed_answer
 from tests.support.people import AMERICAN, CANADIAN
 from tests.support.sample_data import build_candidate, sample_forms_candidate
@@ -113,3 +114,48 @@ def test_the_home_state_comes_from_the_profile(person: Candidate, options: tuple
     label = "Which state or province do you currently live in?"
     field = FormField(id="q", label=label, kind="select", options=options, required=True)
     assert confirmed_answer(field, person, _POSTING) == answer
+
+
+_US = "Example Corp"
+
+
+@pytest.mark.parametrize(("label", "options", "answer"), [
+    ("How did you hear about this job?", (), "The company's careers page on Greenhouse"),
+    ("How did you hear about this job?", ("LinkedIn", "Example Corp Website", "Other"), "Example Corp Website"),
+    ("How did you first learn about Example Corp as an employer?", ("Indeed", "Careers Site", "Other"), "Careers Site"),
+    ("How did you hear about us?", ("LinkedIn", "Greenhouse", "Company website"), "Greenhouse"),
+    ("How did you hear about us?", ("LinkedIn job post", "Another job site", "Other"), "Another job site"),
+    ("How did you hear about us?", ("University Job Board", "Employee Referral", "Other"), "Other"),
+    ("How did you hear about us?", ("LinkedIn", "Indeed", "Employee Referral"), None),  # none of these is true
+    ("How did you learn about databases?", (), None),
+])  # fmt: skip
+def test_the_source_of_the_job_is_where_the_app_found_it(
+    label: str, options: tuple[str, ...], answer: str | None
+) -> None:
+    field = FormField(id="q", label=label, kind="select" if options else "text", options=options, required=True)
+    assert confirmed_answer(field, CANADIAN, PostingContext(_US, "CA", _TODAY)) == answer
+
+
+@pytest.mark.parametrize(("label", "with_linkedin", "without"), [
+    ("LinkedIn Profile", "https://www.linkedin.com/in/mina-example", None),  # never another link in its place
+    ("LinkedIn Profile (we use it to check who applies)", "https://www.linkedin.com/in/mina-example", None),
+    ("Professional Profile (LinkedIn, Github, Website, etc)", "https://github.com/mina-example",
+     "https://github.com/mina-example"),
+    ("Please provide a link to your GitLab or GitHub profile", "https://github.com/mina-example",
+     "https://github.com/mina-example"),
+    ("Do you have experience with GitHub?", None, None),
+    ("Please share links of any open source projects you own", None, None),
+])  # fmt: skip
+def test_a_link_goes_only_where_the_form_names_its_kind(
+    label: str, with_linkedin: str | None, without: str | None
+) -> None:
+    assert [confirmed_answer(FormField(id="q", label=label, kind="text", required=True), person, _POSTING)
+            for person in (CANADIAN, AMERICAN)] == [with_linkedin, without]  # fmt: skip
+
+
+@pytest.mark.parametrize(("country", "region", "zone"), [
+    ("CA", "ON", "Eastern"), ("CA", "Ontario", "Eastern"), ("US", "TX", "Central"), ("US", "CA", "Pacific"),
+    ("US", "TN", ""), ("CA", "", ""), ("DE", "BE", ""),
+])  # fmt: skip
+def test_the_time_zone_comes_from_the_home_region(country: str, region: str, zone: str) -> None:
+    assert time_zone(country, region).partition(" ")[0] == zone

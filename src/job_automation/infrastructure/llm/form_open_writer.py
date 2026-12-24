@@ -13,7 +13,7 @@ from job_automation.forms.ports import FormOpenWriterPort, OpenResponseRequest
 from job_automation.infrastructure.llm.common import ask, tag
 from job_automation.shared.llm import LLMPort
 
-FORM_OPEN_WRITER_VERSION: Final = "form-open-writer-v14"
+FORM_OPEN_WRITER_VERSION: Final = "form-open-writer-v15"
 _SYSTEM_RULES = (
     "Fill the remaining fields of a job application for the candidate, who checks every answer before sending it.\n"
     "Return schema-matching JSON only (`answers`: one `{id, value}` per question). With options, value is exactly "
@@ -31,8 +31,10 @@ _SYSTEM_RULES = (
     "On relatives at the company, outside business, conflicts of interest or public office, answer no.\n"
     "On what they want from this job (place, schedule, start, company news), assume they want it. `Candidate's home` "
     "is where they live now: answer location and relocation from it, and choose the nearest office. Their time zone is "
-    "the one of that city, not of the job; EST means Eastern Time, also in summer.\n"
-    "They heard of the job where the facts say; when no option fits, pick a job board in general terms or 'Other'.\n"
+    "their own, not the job's; EST means Eastern Time, also in summer.\n"
+    "When a question starts with a condition that is not true of them ('If you live in the US, ...'), answer 'N/A'.\n"
+    "They heard of the job where the facts say; when no option fits, pick a job board in general terms or 'Other'. "
+    "They knew little about the company before.\n"
     "Without options, write a short, truthful answer in the first person. When the résumé context does not show the "
     "experience asked for, say so plainly and name the nearest work it does show. No praise of yourself, no 'excited' "
     "or 'passionate', and never the words 'résumé', 'facts' or 'context'.\n"
@@ -63,7 +65,7 @@ class FormOpenWriter(FormOpenWriterPort):
         self._llm = llm
 
     async def draft(self, request: OpenResponseRequest) -> dict[str, str]:
-        eligible = [q for q in request.questions if may_send(q)]
+        eligible = [q for q in request.questions if may_send(q, request.company)]
         if not eligible:
             return {}
         questions = "\n".join(

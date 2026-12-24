@@ -39,6 +39,22 @@ def country_codes(text: str) -> list[str]:
     ]
 
 
+_ZONES: Final = {  # where one time zone holds for nearly everybody; Tennessee and the like are left out
+    "Eastern Time (ET, EST)": "CA-ON CA-QC US-CT US-DC US-DE US-FL US-GA US-MA US-MD US-ME US-MI US-NC US-NH US-NJ "
+                              "US-NY US-OH US-PA US-RI US-SC US-VA US-VT US-WV",
+    "Central Time (CT, CST)": "CA-MB US-AL US-AR US-IA US-IL US-KS US-LA US-MN US-MO US-MS US-OK US-TX US-WI",
+    "Mountain Time (MT, MST)": "CA-AB US-AZ US-CO US-MT US-NM US-UT US-WY",
+    "Pacific Time (PT, PST)": "CA-BC US-CA US-NV US-OR US-WA",
+    "Atlantic Time (AT, AST)": "CA-NB CA-NS CA-PE",
+}
+
+
+def time_zone(country: str, region: str) -> str:
+    """The time zone of a province or state, or "" when it has two or is not in Canada or the US."""
+    codes = {s.code for s in pycountry.subdivisions if s.country_code == country and region in (s.code[3:], s.name)}
+    return next((zone for zone, regions in _ZONES.items() if codes & set(regions.split())), "")
+
+
 def region_name(country: str, region: str) -> str:
     """"Missouri" for US and MO; the region as given when that is no code."""
     return next((s.name for s in pycountry.subdivisions if s.code == f"{country}-{region}"), region)

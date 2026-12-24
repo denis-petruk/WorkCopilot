@@ -8,7 +8,7 @@ from datetime import date, timedelta
 
 from job_automation.candidate.domain.facts import facts_for_matching, months_worked
 from job_automation.candidate.domain.models import Candidate, Location, Position, home_country
-from job_automation.forms.domain.fill import is_eeo
+from job_automation.forms.domain.fill import is_eeo, without_employer
 from job_automation.forms.domain.page import FormField
 from job_automation.forms.domain.pay import is_pay_expectation
 from job_automation.forms.domain.rules import (
@@ -96,12 +96,14 @@ def candidate_facts(candidate: Candidate, posting: PostingContext) -> tuple[str,
             "Found this posting on Greenhouse, a job board, and was not referred", f"Today is {posting.today}")
 
 
+_LINK = re.compile(r"\b(?:profile|links?|url|website|page)\b|^linkedin$|^github$|^portfolio$")
 _HOME_REGION = re.compile(r"\b(?:state|province)\b.*\b(?:live|reside|residence)\b")
 
 
 def _contact(field: FormField, candidate: Candidate) -> str | None:
     """The personal detail or link a short field label names; a whole question is not a field label."""
     info, text = candidate.personal_info, normalize_label(field.label)
+    label = text
     text = re.sub(r"^(?:what(?:['’]?s| is)|please provide) (?:your|the) |\([^)]*\)|\*", " ", text)
     text = " ".join(text.split()).strip(" :?.").removesuffix(" of your primary residence")
     home = info.location or Location()
@@ -130,8 +132,32 @@ def _contact(field: FormField, candidate: Candidate) -> str | None:
     for pattern, value in details:
         if re.fullmatch(pattern, text):
             return _fit(field, value)
+    if len(text) > 80 or not (_LINK.search(text) or "github" == text):
+        return None
     links = ((link.type.strip().casefold(), link.url) for link in candidate.links)
-    return _fit(field, next((url for kind, url in links if kind and kind in text and len(text) <= 40), None))
+    return _fit(field, next((url for kind, url in links if kind and kind in label), None))
+
+
+_HEARD = re.compile(
+    r"\bhow did you\b.*\bhear\b|\b(?:how|where) (?:did|have) you\b.*\b(?:learn(?:ed)? (?:about|of)|find)\b.*"
+    r"(?:<us>|\b(?:job|role|position|opportunity|opening|employer)\b)"
+)
+_SOURCES = (  # what is true of this app, the most exact first: it reads the company's own page on Greenhouse
+    r"^greenhouse(?! (?:employee|event))",
+    r"\bcareers? (?:site|page|website)|\bjobs page|(?:company|<us>(?:['’]s)?) website$",
+    r"\b(?:another|other)\W+job (?:board|site)", r"^other$",
+)
+
+
+def _heard(field: FormField, employer: str) -> str | None:
+    """Where the app found the posting, for "How did you hear about us?"."""
+    if not _HEARD.search(normalize_label(without_employer(field.label, employer))):
+        return None
+    if not field.options:
+        return "The company's careers page on Greenhouse" if field.kind != "checkbox" else None
+    texts = [normalize_label(without_employer(option, employer)) for option in field.options]
+    hits = ([o for o, text in zip(field.options, texts, strict=True) if re.search(p, text)] for p in _SOURCES)
+    return next((found[0] for found in hits if len(found) == 1), None)
 
 
 def _history(label: str, section: str, candidate: Candidate) -> str | None:
@@ -165,5 +191,5 @@ def code_answer(
         opened = [re.match(r"(company name|title)|school|degree|discipline", normalize_label(f.label)) for f in above]
         section = next(("job" if m[1] else "school" for m in reversed(opened) if m), "")
         value = section and _history(normalize_label(field.label).strip(" *"), section, candidate)
-        value = value or _contact(field, candidate)
+        value = value or _contact(field, candidate) or _heard(field, posting.employer)
     return Answer(value) if value else None

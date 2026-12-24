@@ -280,3 +280,16 @@ def test_citizenship_may_stay_empty_be_two_countries_or_be_refused(monkeypatch: 
         page.post("/api/details", page.form(citizenship="usa, India"))
         assert _saved().personal_info.citizenship == "United States, India"
         assert "Which country" in str(page.request("POST", "/api/details", page.form(citizenship="Narnia"))[2])
+
+
+def test_the_page_says_when_the_resume_has_no_linkedin_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    with serving(monkeypatch, ScriptedRun()) as page:
+        page.post("/api/key", {"key": KEY})
+        page.load()
+        assert page.details()["linkedin"] is False
+        page.load(RESUME.replace("(555) 010-0100", "(555) 010-0100 | linkedin.com/in/alex-example"))
+        assert page.details()["linkedin"] is True
+        page.post("/api/begin", page.form())
+        page.decision("review")
+        _stop(page)
+        assert page.details()["linkedin"] is True  # also in "my details", from the profile

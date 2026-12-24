@@ -75,7 +75,7 @@ CONTACT_EMPLOYER = re.compile(r"\bcontact (?:your|my) (?:(?:current|present) )?(
 _STATEMENT = re.compile(r"^(?:by \w+ing\b|i (?:certify|hereby|acknowledge|understand|confirm)\b)")
 # A check that a person is applying, and how this application was written: the owner alone can say.
 _ABOUT_THE_APPLICANT = re.compile(
-    r"\bhuman being\b|\ba robot\b|\bown work\b|\buse ai\b[^?]*\bappl|"
+    r"\bhuman being\b|\ba robot\b|\bown work\b|\b(?:i|you)\b[^.?]{0,20}\buse ai\b[^?]*\bappl|"
     r"\b(?:without|written (?:by|with)|generated (?:by|with)) ai\b"
 )
 # Contacts, links and names the model was never shown, so it would invent them.
@@ -113,9 +113,11 @@ def is_sensitive(label: str) -> bool:
     return any(p.search(text) for p in (_HARD, _EEO, _LEGAL, _BINDS, _NO_FACT, AGREEMENT, CONTACT_EMPLOYER))
 
 
-def may_send(field: FormField) -> bool:
-    """Whether the question itself may reach a model. Only English is recognised well enough to tell."""
-    text = normalize_label(field.label)
+def may_send(field: FormField, employer: str = "") -> bool:
+    """Whether the question itself may reach a model. Only English is recognised well enough to tell.
+
+    The employer's name is no topic: "Example Health" asks nothing about health."""
+    text = normalize_label(without_employer(field.label, employer))
     return bool(re.search(r"\w", text)) and not (
         any(c.isalpha() and not c.isascii() for c in text.replace("é", "e"))
         or is_eeo(field) or is_legal_fact(field.label)
@@ -154,11 +156,11 @@ def as_questions(fields: Sequence[FormField]) -> list[FormField]:
     return list(asked.values())
 
 
-def may_ask(field: FormField) -> bool:
+def may_ask(field: FormField, employer: str = "") -> bool:
     """A required empty question a model may answer; the owner checks every answer before Submit."""
     return (
         field.required and field.visible and field.value.strip() in ("", "false") and field.kind != "file"
-        and (field.kind != "select" or bool(field.options)) and may_send(field)
+        and (field.kind != "select" or bool(field.options)) and may_send(field, employer)
     )
 
 

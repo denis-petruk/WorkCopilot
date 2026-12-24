@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 
-from job_automation.candidate.domain.models import Candidate
+from job_automation.candidate.domain.models import Candidate, home_country
 from job_automation.candidate.domain.privacy import redact_hard_pii
 from job_automation.forms.domain.fill import (
     as_questions,
@@ -30,6 +30,7 @@ from job_automation.forms.domain.profile_answers import (
 from job_automation.forms.domain.rules import PostingContext, match_option, option_polarity
 from job_automation.forms.ports import UNFILLABLE, FormOpenWriterPort, OpenResponseRequest, PageError, PagePort
 from job_automation.jobs.domain.models import Job
+from job_automation.shared.countries import time_zone
 from job_automation.shared.llm import LLMError
 from job_automation.tailoring.domain.documents import DocumentPair, without_contact_header
 
@@ -37,7 +38,7 @@ _MOUNT_ROUNDS = 3  # an answer can open another question, and that one another
 _POSTING_CHARS = 20_000  # the pay range stands near the end
 _ABOUT_PLACE = re.compile(  # the model is told the home city only when a question is about one
     r"\b(?:offices?|hubs?|work ?sites?|locat(?:ed|ions?)|live|reside|based|relocat\w*|commut\w*|time ?zone|"
-    r"countr(?:y|ies)|city|region|province|which state)\b|state/",
+    r"countr(?:y|ies)|city|region|province|which state|[ecmp]st)\b|state/",
     re.IGNORECASE,
 )
 _LETTER = re.compile(r"\bcover[\s-]+letter\b", re.IGNORECASE)
@@ -125,7 +126,7 @@ class FormService:
         ticked = {f.group for f in snap.fields if f.group and f.value == "true"}
         questions = [q for q in as_questions([
             f for f in snap.fields if run.wanted.get(f.id) is None and f.id not in run.left and f.group not in ticked
-        ]) if may_ask(q)]
+        ]) if may_ask(q, run.posting.employer)]
         if questions and self.open_writer is not None and run.resume_text:
             await self._ask(run, self.open_writer, questions, snap)
             snap = await run.page.snapshot()
@@ -176,12 +177,13 @@ class FormService:
         asks_place = home is not None and any(
             _ABOUT_PLACE.search(q.label) or is_pay_expectation(q.label) for q in questions
         )
+        zone = time_zone(home_country(run.candidate.personal_info), (home and home.region) or "")
         request = OpenResponseRequest(
             posting_title=run.job.posting.title,
             company=run.job.posting.company,
             resume_context_redacted=redact_hard_pii(run.resume_text),
             questions=tuple(questions),
-            home=", ".join(filter(None, (home.city, home.region, home.country))) if home and asks_place else "",
+            home=", ".join(filter(None, (home.city, home.region, home.country, zone))) if home and asks_place else "",
             posting_text=run.job.text[:_POSTING_CHARS],
             facts=candidate_facts(run.candidate, run.posting),
         )
@@ -202,10 +204,12 @@ class FormService:
                 chosen = [text := match_option(text, question.options) or ""]
             elif question.kind == "checkbox":  # a lone box: ticked or left alone
                 text = "true" if text.casefold() in ("true", "yes") else ""
-            elif is_pay_expectation(question.label):  # one amount, not a sentence
+            elif is_pay_expectation(question.label) and not (  # one amount, not a sentence
+                text.casefold() in ("yes", "no") and re.match(r"(?:are|is|do)\b", question.label.casefold())
+            ):
                 text = pay_amount(text)
             if (
-                text_refused(text, run.candidate)
+                (not text if question.options else text_refused(text, run.candidate))  # an option is the form's words
                 or contradicts_the_profile(question.label, text, run.candidate, run.posting)
                 or too_many_years(question.label, text, run.candidate, run.posting.today)
             ):

@@ -290,6 +290,9 @@ class Owner:
             "sent": _rows(draft.sent, draft.sent) if draft else [],
             "kept": _rows(draft.kept, draft.releasable) if draft else [],
             "location": search_country(candidate) if candidate else "",
+            "linkedin": any("linkedin.com/" in text for text in (
+                draft.kept if draft else [link.url for link in candidate.links] if candidate else ()
+            )),
         }  # fmt: skip
 
     def confirmed(self, form: dict[str, Any]) -> tuple[PersonalInfo, list[WorkAuthorization]]:

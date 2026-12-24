@@ -255,6 +255,7 @@ function showDetails(data) {
   $("check-button").textContent = editing ? "Save" : "Find me jobs";
   $("check-close").hidden = !editing;
   $("check-hint").hidden = !!editing;
+  $("no-linkedin").hidden = data.linkedin;
   if (!$("location").value) $("location").value = data.location;
 }
 

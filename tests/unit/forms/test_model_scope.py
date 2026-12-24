@@ -307,8 +307,8 @@ async def test_the_empty_fields_go_out_in_one_request(
 
 
 @pytest.mark.parametrize(("label", "home"), [
-    ("What is your preferred office location?", "Toronto, ON, CA"),
-    ("What time zone do you most commonly work in?", "Toronto, ON, CA"),
+    ("What is your preferred office location?", "Toronto, ON, CA, Eastern Time (ET, EST)"),
+    ("What time zone do you most commonly work in?", "Toronto, ON, CA, Eastern Time (ET, EST)"),
     ("Which team would you like to join?", ""),
 ])  # fmt: skip
 @_sync
@@ -388,3 +388,35 @@ async def test_every_box_that_applies_is_ticked(tmp_path: Path, said: str, ticke
 def test_the_nameless_input_behind_a_list_is_nobodys_question() -> None:
     shim = FormField(id="x", label="", required=True)
     assert not may_ask(shim) and still_empty((shim,), {}) == ()
+
+
+@pytest.mark.parametrize(("label", "options"), [
+    ("I understand that Example Corp may use AI tools to assist in the application process.", ("Yes",)),
+    ("With your permission, we may use AI software to write down your interview for your application.", ("Yes", "No")),
+    ("I agree to get messages from Example Health on my phone.", ("Yes", "No")),
+])  # fmt: skip
+def test_a_statement_about_the_company_is_not_a_question_about_the_applicant(
+    label: str, options: tuple[str, ...]
+) -> None:
+    assert may_ask(_text(label, "select", options), "Example Health")
+
+
+def test_a_question_about_health_is_still_the_owners_at_a_company_with_health_in_its_name() -> None:
+    label = "Does your health allow you to work at Example Health?"
+    assert not may_ask(_text(label, "select", ("Yes", "No")), "Example Health")
+
+
+@_sync
+async def test_an_option_with_a_link_in_it_can_be_ticked_and_a_written_link_cannot(tmp_path: Path) -> None:
+    terms = "I agree to the terms (https://example.com/privacy)"
+    rig = _Rig(tmp_path, answers={"p": terms, "why": "See https://example.com/privacy"})
+    page = HtmlPage([_form(*_KNOWN, _select("p", "Privacy Policy", (terms,), blank=""), _WHY, final=True)])
+    assert await rig.fill(page) == ("Why us?",) and page.values["p"] == terms
+
+
+@_sync
+async def test_a_yes_or_no_question_about_pay_takes_yes(tmp_path: Path) -> None:
+    label = "Are your salary expectations within the posted band?"
+    rig = _Rig(tmp_path, answers={"s": "Yes"})
+    page = HtmlPage([_form(*_KNOWN, _field("s", label), final=True)])
+    assert await rig.fill(page) == () and page.values["s"] == "Yes"
