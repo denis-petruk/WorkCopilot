@@ -44,6 +44,13 @@ def test_a_link_works_once_and_never_carries_the_cookie_secret(page: Page) -> No
     assert page.request("GET", f"/?token={page.server.token}", token="")[0] == 401
 
 
+@pytest.mark.parametrize("path", ["/", "/?token=old"])
+def test_a_browser_without_the_link_is_told_what_to_do(page: Page, path: str) -> None:
+    status, headers, body = page.request("GET", path, token="")
+    assert status == 401 and headers["Content-Type"].startswith("text/html") and "Set-Cookie" not in headers
+    assert b"start it again" in body and b"token" not in body and page.server.token.encode() not in body
+
+
 def test_each_launch_has_its_own_token(page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
     with serving(monkeypatch, ScriptedRun()) as other:
         assert other.server.token != page.server.token and len(page.server.token) >= 32

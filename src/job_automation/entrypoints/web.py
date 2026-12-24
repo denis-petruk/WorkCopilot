@@ -18,7 +18,7 @@ from collections.abc import Callable
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
-from typing import Any
+from typing import Any, Final
 from urllib.parse import parse_qs, urlsplit
 
 from job_automation.entrypoints._owner import (
@@ -48,6 +48,11 @@ _CSP = (
     "font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
 _PDF_CSP = "default-src 'self'; object-src 'self'; frame-ancestors 'none'"
+_LOCKED: Final = (
+    "WorkCopilot opens only in the browser that used its private link, and each link works once. If the page is open "
+    "in another tab or browser, go on there. If not, close the WorkCopilot window and start it again: it opens your "
+    "browser by itself."
+)
 
 
 class Server(ThreadingHTTPServer):
@@ -142,6 +147,14 @@ class _Handler(BaseHTTPRequestHandler):
         self.close_connection = True  # the body, if any, is not read
         self._json({"error": reason}, code)
 
+    def _locked(self) -> None:
+        """This browser did not open the page with the link of this start: say in words what to do."""
+        if urlsplit(self.path).path != "/":
+            return self._refuse(401, _LOCKED)
+        self.close_connection = True
+        page = f"<!doctype html><html lang=en><title>WorkCopilot</title><h1>This page is locked</h1><p>{_LOCKED}</p>"
+        self._send(401, page.encode(), "text/html; charset=utf-8")
+
     def _has_cookie(self) -> bool:
         given = SimpleCookie(self.headers.get("Cookie", "")).get(self.server.cookie)
         return given is not None and hmac.compare_digest(given.value.encode(), self.server.token.encode())
@@ -155,7 +168,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._refuse(403, "Wrong origin.")
             return False
         if not self._has_cookie():
-            self._refuse(401, "Open the page from the link shown in the WorkCopilot window.")
+            self._locked()
             return False
         return True
 
@@ -168,8 +181,7 @@ class _Handler(BaseHTTPRequestHandler):
                 cookie = f"{self.server.cookie}={self.server.token}; HttpOnly; SameSite=Strict; Path=/"
                 headers = (("Set-Cookie", cookie), *headers)
             elif not self._has_cookie():
-                return self._refuse(401, "This link was already used or is old. Use the one in the WorkCopilot "
-                                    "window, or start WorkCopilot again.")
+                return self._locked()
             return self._send(303, b"", "text/plain", headers=headers)
         if not self._allowed(post=False):
             return
