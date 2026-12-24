@@ -148,7 +148,8 @@ def test_a_long_profile_prints_what_is_asked_then_what_its_work_shows() -> None:
 def test_a_category_once_begun_takes_every_skill_the_work_names() -> None:
     tools = tuple(f"Lathe {n}" for n in range(32))
     job = candidates()["software"]["employment"][0]
-    work = [job | {"positions": [job["positions"][0] | {"highlights": [f"Python work, tested in Python, {', '.join(tools)}"]}]}]
+    done = f"Python work, tested in Python, {', '.join(tools)}"
+    work = [job | {"positions": [job["positions"][0] | {"highlights": [done]}]}]
     held = [skill | {"source_category": "Tools"} for skill in _held(*tools)]
     held += [skill | {"candidate_skill_id": f"l{n}", "source_category": "Languages"}
              for n, skill in enumerate(_held("SQL", "Haskell", "Python"))]  # fmt: skip
