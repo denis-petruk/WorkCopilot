@@ -14,6 +14,8 @@ I ran it on my own résumé. Three of 20 postings got documents, and only one fi
 - **A line of place and dates is no job title and no city.** An activity without a role is shown under projects and adds no years of work.
 - **On copies of 300 forms, 194 had no required field left empty.** It was 177. That run was before the fixes above. [The numbers](docs/evaluation.md#copies-of-300-real-forms).
 - **"First-generation professional" is declined, not guessed.** The model had made up a "No".
+- **Six postings are read at once, not three.** On 18 public postings and an invented person this took 54 seconds instead of 93. *Why:* the short version asks for more text about each posting, so one takes about three times as long as before.
+- **I tried shorter answers and dropped them.** The model gave line numbers and code put in the lines. One posting then took 4 to 7 seconds less, but on my labelled postings the model found 64% to 81% of the required skills instead of 88%. A job would look like a better match than it is.
 - **The docs now say that the free NVIDIA key limits the speed.** See [what to expect](docs/runbook.md#the-limit-of-the-free-key).
 
 ## 2026-12-23: no question about the right to work

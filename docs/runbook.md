@@ -48,6 +48,8 @@ The app runs on a free NVIDIA key, and that key has a request limit. This is a l
 - **How it shows:** NVIDIA answers "too many requests" (HTTP 429). The app waits at least 15 seconds and asks once more. If NVIDIA is still busy, the search pauses once for five minutes, and then it ends. No job is lost.
 - **What I saw:** on 2026-12-23 the refusals began after about 150 requests in a row. After that, a pause of ten minutes was enough for only about ten more forms. These are my own observations. I did not find out how NVIDIA counts.
 - **What it costs:** without refusals, a form takes about 13 seconds of model time. While NVIDIA was refusing, one form in ten took more than 34 seconds.
+- **What it is not:** the limit is not why the first real run was slow. That search had no refusal while it read postings. A posting took 17 seconds instead of 5, because the short version asks the model for more text about each one. The first documents came after 190 seconds instead of about 50.
+- **What I changed:** the app now reads six postings at once, not three. 18 postings took 54 seconds instead of 93, with no refusal. That is one measurement.
 - **What uses it up:** each posting, each pair of documents and each form costs at least one request. Everything that uses the same key shares the limit, also tests and a second copy of the app.
 - **What helps:** run one thing at a time, and search again later.
 

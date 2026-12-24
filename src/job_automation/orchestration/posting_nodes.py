@@ -12,7 +12,7 @@ from job_automation.orchestration.run_edges import OutcomeRecord, OutcomeStatus,
 from job_automation.shared.errors import DomainError
 from job_automation.shared.llm import LLMSchemaError, LLMUnavailable
 
-AT_ONCE: Final = 3  # postings read at the same time
+AT_ONCE: Final = 6  # postings read at the same time; about 25 requests a minute, NVIDIA allows about 40
 _FINAL: Final = ("jd_not_found", "extraction_invalid")  # the same again on the next run
 
 _Out = tuple[OutcomeStatus, str]  # why a posting is out

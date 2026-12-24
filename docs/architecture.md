@@ -67,7 +67,7 @@ flowchart TD
 | Step | What it does | Code |
 | --- | --- | --- |
 | `search` | Reads the boards and drops what was handled before | `posting_nodes.py` |
-| `match` | Reads the postings, three at a time: rules each out as early as possible, or ranks it | `posting_nodes.py` |
+| `match` | Reads the postings, six at a time: rules each out as early as possible, or ranks it | `posting_nodes.py` |
 | `write` | Writes both documents and drops what no fact supports | `document_nodes.py` |
 | `approve` | **Stop one:** the person reads both | `document_nodes.py` |
 | `fill` | Fills the form and lists what stays empty | `form_nodes.py` |

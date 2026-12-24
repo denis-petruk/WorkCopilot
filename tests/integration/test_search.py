@@ -232,9 +232,9 @@ def test_every_model_call_is_traced_under_its_step_and_run(monkeypatch: pytest.M
     assert len({row["run_id"] for row in models}) == 1 and all("Example Corp" not in str(row) for row in models)
 
 
-def test_postings_are_read_three_at_a_time_and_kept_in_order(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    rig = run_rig(monkeypatch, tmp_path, jobs=7)
-    lock, now, most, turn = threading.Lock(), [0], [0], threading.Barrier(3)
+def test_postings_are_read_six_at_a_time_and_kept_in_order(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    rig = run_rig(monkeypatch, tmp_path, jobs=9)
+    lock, now, most, turn = threading.Lock(), [0], [0], threading.Barrier(6)
 
     def together(schema: str, text: str) -> httpx.Response | None:
         if schema != "JobModel":
@@ -242,29 +242,29 @@ def test_postings_are_read_three_at_a_time_and_kept_in_order(monkeypatch: pytest
         with lock:
             now[0] += 1
             most[0] = max(most[0], now[0])
-            first = len([r for r in rig.wire.requests if "JobModel" in r]) <= 3
+            first = len([r for r in rig.wire.requests if "JobModel" in r]) <= 6
         if first:
-            turn.wait(10)  # goes on only when three are on their way
+            turn.wait(10)  # goes on only when six are on their way
         with lock:
             now[0] -= 1
         # a job that asks for what the owner lacks is ruled out, whichever answer comes first
         return reply({"content": json.dumps({"required_skills": [{"name": "Team"}]})}) if "Team 2." in text else None
 
     rig.wire.fault = together
-    rig.owner.decisions = [False] * 7
+    rig.owner.decisions = [False] * 9
     assert rig.run().ok
-    assert most[0] == 3
+    assert most[0] == 6
     asked = [e.title for e in rig.events if e.kind == "posting"]
-    assert asked == [f"Software Engineer {n}" for n in (1, 3, 4, 5, 6, 7)]
+    assert asked == [f"Software Engineer {n}" for n in (1, 3, 4, 5, 6, 7, 8, 9)]
 
 
 def test_stop_and_an_outage_end_the_reading_of_every_posting(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    rig = run_rig(monkeypatch, tmp_path, jobs=9)
-    three, answered = threading.Event(), threading.Event()
+    rig = run_rig(monkeypatch, tmp_path, jobs=12)
+    six, answered = threading.Event(), threading.Event()
 
     def slow(schema: str, text: str) -> httpx.Response | None:
-        if len(rig.wire.requests) >= 3:
-            three.set()
+        if len(rig.wire.requests) >= 6:
+            six.set()
         answered.wait(20)
         return None
 
@@ -272,7 +272,7 @@ def test_stop_and_an_outage_end_the_reading_of_every_posting(monkeypatch: pytest
 
     async def stopped() -> None:
         task = asyncio.create_task(rig.search())
-        while not three.is_set():
+        while not six.is_set():
             await asyncio.sleep(0.01)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -281,14 +281,14 @@ def test_stop_and_an_outage_end_the_reading_of_every_posting(monkeypatch: pytest
 
     try:
         asyncio.run(stopped())
-        assert len(rig.wire.requests) == 3
+        assert len(rig.wire.requests) == 6
     finally:
         answered.set()
     rig.wire.requests.clear()
     rig.wire.fault = lambda schema, text: httpx.Response(503, json={})
     assert not rig.run().ok
-    # two rounds of three postings, each tried once more: the other six are never sent into the outage
-    assert len(rig.wire.requests) <= 12 and rig.outcomes() == []
+    # two rounds of six postings, each tried once more: the other six are never sent into the outage
+    assert len(rig.wire.requests) <= 24 and rig.outcomes() == []
 
 
 def test_a_search_that_runs_dry_asks_for_wider_titles(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
