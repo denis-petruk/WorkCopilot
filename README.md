@@ -120,7 +120,7 @@ The first run failed three safety checks. I kept [that baseline](evals/results/b
 | Postings wrongly judged eligible | 2 of 32 | 0 of 54 in each run |
 | Right postings wrongly skipped | 2 of 32 | 0 of 54 in each run |
 
-Every pass mark was met in 155 live requests on 2026-12-23. I changed the matching, the forms and much of the code after that run, so it does not cover them. The test set grew between the two columns, so this is not a like-for-like comparison. I also know these postings by now, so attacks written separately by a model say more: of 821 invented false claims, 34 got past the truth check before I made it shorter, and it costs about half of the reworded true ones. The privacy attack is under [why I mask](#why-i-mask-personal-data), and the rest is in the [evaluation](docs/evaluation.md) and the [changelog](CHANGELOG.md).
+Every pass mark was met in 155 live requests on 2026-12-23. After I cut the code in half I ran it once more, and every pass mark was met again. The test set grew between the two columns, so this is not a like-for-like comparison. I also know these postings by now, so attacks written separately by a model say more: of 821 invented false claims, 34 got past the truth check before I made it shorter, and it costs about half of the reworded true ones. The privacy attack is under [why I mask](#why-i-mask-personal-data), and the rest is in the [evaluation](docs/evaluation.md) and the [changelog](CHANGELOG.md).
 
 <!-- /results -->
 
