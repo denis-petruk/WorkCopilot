@@ -11,78 +11,20 @@ import pycountry
 
 from job_automation.jobs.domain.models import JobModel, SkipReason
 
+_NOT_THE_NAME = frozenset("inc llc ltd corp corporation co gmbh remote hybrid onsite".split())
+
 
 def normalize_label(value: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
-def _subdivisions(country: str, *kinds: str) -> tuple[tuple[str, str], ...]:
-    """(code, name) of a country's ISO 3166-2 subdivisions of those kinds, ordered by name."""
-    found = (item for item in pycountry.subdivisions if item.country_code == country and item.type in kinds)
-    return tuple(sorted(((item.code.partition("-")[2], item.name) for item in found), key=lambda pair: pair[1]))
-
-
-CA_REGIONS: Final = _subdivisions("CA", "Province", "Territory")
-US_REGIONS: Final = _subdivisions("US", "State", "District")
-
-
-def _region_key(value: str) -> str:
-    folded = unicodedata.normalize("NFKD", value).casefold()
-    return "".join(character for character in folded if character.isalnum())
-
-
-def _region_table(pairs: tuple[tuple[str, str], ...]) -> dict[str, str]:
-    return {_region_key(label): code for code, name in pairs for label in (code, name)}
-
-
-_REGIONS = {"CA": _region_table(CA_REGIONS), "US": _region_table(US_REGIONS)}
-
-
-def region_code(country_code: str, region: str) -> str | None:
-    """Return the ISO 3166-2 subdivision code for a known code or name."""
-    table = _REGIONS.get(country_code.upper())
-    return table.get(_region_key(region)) if table is not None else None
-
-
-def region_matches(country_code: str, left: str | None, right: str | None) -> bool:
-    """Compare two region labels, accepting a known code and name pair."""
-    if not left or not right:
-        return False
-    left_code = region_code(country_code, left)
-    right_code = region_code(country_code, right)
-    if left_code is not None and right_code is not None:
-        return left_code == right_code
-    return _region_key(left) == _region_key(right)
-
-
-_COMPANY_SUFFIXES: Final = frozenset(
-    "ab ag bv co company corp corporation gmbh inc incorporated kk limited llc llp lp ltd nv oy plc pte pty sa sas srl"
-    .split()
-)
-_WORK_MODE: Final = re.compile(r"\b(?:fully[ -])?(?:remote|hybrid|on[ -]?site)\b", re.IGNORECASE)
-_BRACKET: Final = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
-
-
 def _words(text: str) -> list[str]:
-    return re.findall(r"\w+", normalize_label(text))
-
-
-def _company_name(name: str) -> str:
-    words = _words(name.replace(".", ""))  # "S.A." and "Inc." read as one word
-    while len(words) > 1 and words[-1] in _COMPANY_SUFFIXES:
-        words.pop()
-    return " ".join(words)
-
-
-def _undecorated(text: str) -> str:
-    """A title without the work mode boards add to it: "(Remote)", "- Hybrid"."""
-    text = _BRACKET.sub(lambda found: " " if _WORK_MODE.search(found.group()) else found.group(), text)
-    return " ".join(_words(_WORK_MODE.sub(" ", text)))
+    return [word for word in re.findall(r"\w+", normalize_label(text)) if word not in _NOT_THE_NAME]
 
 
 def same_application(one: tuple[str, str], other: tuple[str, str]) -> bool:
     """Whether two (company, title) pairs name one job: a repost gets a new board id but keeps both."""
-    return _company_name(one[0]) == _company_name(other[0]) and _undecorated(one[1]) == _undecorated(other[1])
+    return [*map(_words, one)] == [*map(_words, other)]
 
 
 class AuthorizationFact(Protocol):

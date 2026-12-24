@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 from typing import Final
 
 from job_automation.infrastructure.llm.common import ask
 from job_automation.jobs.domain.models import AskedSkill, JobModel, ProviderPosting
 from job_automation.jobs.domain.policies import without_instructions
-from job_automation.jobs.ports import JobModelCache
 from job_automation.shared.llm import LLMPort
 
 JOB_MODEL_VERSION: Final = "job-reader-v1"
@@ -39,22 +37,16 @@ score: 0 to 100, how well the candidate fits."""
 
 
 class JobReader:
-    def __init__(self, llm: LLMPort, facts: str, cache: JobModelCache, *, model_name: str) -> None:
-        self._llm, self._facts, self._cache, self._model_name = llm, facts, cache, model_name
+    def __init__(self, llm: LLMPort, facts: str) -> None:
+        self._llm, self._facts = llm, facts
 
     async def read(self, posting: ProviderPosting, text: str) -> JobModel:
-        """The answer for the same posting and the same profile is kept, so a search that was stopped goes on fast."""
         shown = without_instructions(f"{posting.title}\nLocation: {posting.place}\n{text}")[:_MAX_POSTING]
         content = f"<candidate>\n{self._facts}\n</candidate>\n<posting>\n{shown}\n</posting>"
-        digest = hashlib.sha256(f"{self._model_name}\n{content}".encode()).hexdigest()
-        if (known := self._cache.get(digest, JOB_MODEL_VERSION)) is not None:
-            return known
         answer = await ask(
             self._llm, JobModel, _RULES, content, role="MODEL_EXTRACT", version=JOB_MODEL_VERSION, max_tokens=2_500
         )
-        model = self._checked(answer, shown)
-        self._cache.put(digest, JOB_MODEL_VERSION, model)
-        return model
+        return self._checked(answer, shown)
 
     def _checked(self, model: JobModel, posting: str) -> JobModel:
         """Lines the posting does not have go, and so does proof that the profile does not have."""

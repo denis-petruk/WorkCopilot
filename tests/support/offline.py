@@ -20,7 +20,7 @@ _SCRIPT: dict[str, dict[str, object]] = {
     "JobModel": {"required_skills": [{"name": "Python"}]},
     "ResumeExtraction": {
         "complete": True, "first_name": "Alex", "middle_name": None, "last_name": "Example",
-        "location_country": "Canada", "professional_summary": None, "experience": [], "projects": [],
+        "professional_summary": None, "experience": [], "projects": [],
         "skills": [{"name": "Python", "source_category": None}], "education": [], "credentials": [],
         "languages": [], "interests": [], "links": [],
     },

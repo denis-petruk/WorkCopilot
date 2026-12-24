@@ -38,7 +38,7 @@ class _Dom(HTMLParser):
         self.labels: dict[str, str] = {}
         self.frames: list[str] = []
         self.markers: list[str] = []
-        self.final = self.auth = False
+        self.auth = False
         self._label = self._select = ""
         self._names: dict[str, list[str]] = {}
         self._stack: list[tuple[str, str, int, bool]] = []
@@ -51,7 +51,6 @@ class _Dom(HTMLParser):
         vis = _is_visible(a, self._visible_here())
         self.markers += [a["id"]] if "id" in a else []
         self.markers += a.get("class", "").split()
-        self.final |= tag == "form" and "data-final" in a
         self.auth |= tag == "form" and "data-auth" in a
         self._start_element(tag, a, vis)
         if tag not in _VOID:
@@ -218,7 +217,6 @@ class HtmlPage:
             fields=fields,
             frames=tuple(dom.frames),
             markers=tuple(dom.markers),
-            final=dom.final,
             auth=dom.auth,
         )
 

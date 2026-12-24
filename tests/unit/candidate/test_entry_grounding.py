@@ -89,7 +89,6 @@ BSc Computer Science, Expected June 2027
     school = {"institution": "North Lake College", "program": "Computer Science",
               "credential": "BSc", "location": "Vancouver, BC",
               "end_date": "2027-06", "end_date_status": "expected"}  # fmt: skip
-    result = _checked(source, location_country="Canada", experience=roles, education=[school])
+    result = _checked(source, experience=roles, education=[school])
     assert result["experience"] == roles
     assert result["education"] == [school]
-    assert result["location_country"] == "Canada"

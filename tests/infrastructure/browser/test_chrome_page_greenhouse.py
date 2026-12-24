@@ -139,7 +139,7 @@ def test_final_submit_and_continue_controls_remain_unclicked(tmp_path: Path) -> 
             page, rig.job, make_pair(), rig.candidate, resume=str(resume), letter=str(letter)
         )
         final = await page.snapshot()
-        assert left == () and final.final
+        assert left == ()
         assert _by_label(final.fields, "First name").value == "Mina"
         assert _by_label(final.fields, "Email").value == "mina@example.test"
         assert _by_label(final.fields, "Resume").value == resume.name

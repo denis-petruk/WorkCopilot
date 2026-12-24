@@ -88,16 +88,15 @@ def test_short_draft_gets_one_strict_targeted_revision(
     )
     result = asyncio.run(service.gated(build_job(case["job"])))
     assert schemas == [["resume", "letter"], ["letter"]] and all(0 < cap <= 2200 for cap in caps)
-    assert result.rewritten
     rows = read_recent_traces(tmp_path)
     assert secret not in json.dumps(rows)
     if reason is None:
-        assert result.outcome == "revised" and not result.hard
+        assert not result.refused
         assert '"resume"' in prompts[0] and '"resume"' not in prompts[1]
         assert all("integrating an existing service is not designing or creating that service" in p for p in prompts)
         assert all(r"\n\n" in p and "2 or 3 short paragraphs" in p and "60-400 words" in p for p in prompts)
     else:
-        assert result.outcome == "parked" and "letter_length" in result.hard
+        assert result.refused == ("letter_length",)
         failed, = [row for row in rows if row["event"] == "call.failed"]
         assert failed["error"] == "LLMSchemaError" and failed.get("schema_reason") == reason
 

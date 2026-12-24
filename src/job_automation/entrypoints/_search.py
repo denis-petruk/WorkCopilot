@@ -12,7 +12,7 @@ from job_automation.candidate.domain.facts import facts_for_matching
 from job_automation.entrypoints.bootstrap import app_database, model_port, open_run, ready_candidate
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.llm.search_planner import plan_search
-from job_automation.infrastructure.locking.local_lock import AdvisoryLock
+from job_automation.infrastructure.locking.local_lock import exclusive
 from job_automation.infrastructure.search.greenhouse import Listings
 from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
 from job_automation.jobs.domain.search_plan import SearchPlan, plan_from_titles
@@ -101,10 +101,7 @@ async def search_jobs(
     settings: AppSettings, person: Person, say: Callable[[RunEvent], None], *, title: str = "", location: str = ""
 ) -> Ending:
     """Cancel the task to stop it at any point."""
-    lease = AdvisoryLock(settings.app_data_root / "run.lock").try_acquire()
-    if lease is None:
-        return Ending("WorkCopilot is already running. Let that one finish first.", ok=False)
-    try:
+    with exclusive(settings.app_data_root / "run.lock") as ours:
+        if not ours:
+            return Ending("WorkCopilot is already running. Let that one finish first.", ok=False)
         return await _rounds(settings, person, say, title, location)
-    finally:
-        lease.release()

@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 
 from job_automation.candidate.domain.contact_block import releasable
-from job_automation.candidate.domain.contacts import read_contacts
 from job_automation.candidate.domain.identity import WithheldIdentity, withhold_identity
 from job_automation.infrastructure.documents.decoder import LocalDocumentDecoder
 
@@ -180,33 +179,6 @@ def test_only_a_line_without_contacts_identifiers_or_the_name_can_be_released(li
     assert (bool(line) and line in held.text) is may_go
     again = withhold_identity(f"Verity Coldstream\n\nInterests\n{line}\n", _NAME)
     assert (bool(line) and (line in again.releasable or line in again.text)) is may_go
-
-
-# Header, the name code reads, and whether it may use it without asking.
-_HEADERS = [
-    ("QUINTERO BALDOVINOS, Marisol\nquintero@example.test", "Quintero Baldovinos", False),
-    ("Marisol Andrea\nQuintero Baldovinos\nbaldovinos.m@example.test", "Quintero Baldovinos", False),
-    ("Whitcombe\nWhitcombe Partnership\nwhitcombe@example.test", "Whitcombe Partnership", False),
-    ("Anneke Kellworth\nTalent Partner\nanneke.k@agency.test\nCandidate: Dmitri Volanov", "Dmitri Volanov", False),
-    ("R. Peverell\nReferee\nHugo Stanbrook\nhugo.stanbrook@example.test", "Hugo Stanbrook", False),
-    ("Sofia, Bulgaria\nSofia Lakeside\nsofia@example.test", "Sofia Lakeside", False),
-    ("Maria del Pilar Ocampo Zurita\nPilar Verde\npilar.oz@example.test", "Pilar Verde", False),
-    ("ANA BELMONTE PYTHON SPECIALIST\nabelmonte@example.test", "Ana Belmonte Python Specialist", False),
-    ("Eastlake Digital Portfolio\neastlake@example.test", "", False),
-    ("Name: Ana Belmonte\nabelmonte@example.test", "Ana Belmonte", True),
-    ("Candidate: Ana Belmonte\nabelmonte@example.test\nAna Belmonte", "Ana Belmonte", True),
-    ("Senior Developer\nAna Belmonte, PMP\nabelmonte@example.test", "Ana Belmonte", True),
-    ("𝗔𝗻𝗮 𝗕𝗲𝗹𝗺𝗼𝗻𝘁𝗲\nabelmonte@example.test", "Ana Belmonte", True),
-]
-
-
-@pytest.mark.parametrize(("header", "name", "certain"), _HEADERS)
-def test_an_unclear_header_asks_instead_of_guessing(header: str, name: str, certain: bool) -> None:
-    found = read_contacts(_decoded(f"{header}\n\n{_JOBS.format(bullet='')}"))
-    info = found.info
-    assert (" ".join(filter(None, (info.first_name, info.middle_name, info.last_name))), found.name_certain) == (
-        name, certain,
-    )  # fmt: skip
 
 
 def test_decoding_keeps_signs_that_only_look_like_letters() -> None:

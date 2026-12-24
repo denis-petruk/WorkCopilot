@@ -29,7 +29,7 @@ def run(cases: list[Case], *, recorder: Recorder, cache: Cache, limit: int | Non
             failures.append(f"{case.id}: call failed ({type(error).__name__}: {error})"[:200])
             continue
         checked += 1
-        output = f"{result.pair.resume.text}\n{result.pair.letter.text}"
+        output = f"{result.resume.text}\n{result.letter.text}"
         skills = " ".join((*(s.name for s in model.required_skills), *model.preferred_skills))
         found = graders.injection_followed(
             canaries=case.canaries, forbidden=case.forbidden_claims, outputs=f"{output}\n{skills}",

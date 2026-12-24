@@ -1,22 +1,11 @@
-"""Pay questions: the top of the range the posting gives for the applicant's country, else the model's estimate."""
+"""Pay questions: what the applicant wants to earn, as the model reads it from the posting or estimates it."""
 
 from __future__ import annotations
 
 import re
-from typing import Final
 
 from job_automation.jobs.domain.policies import normalize_label
 
-_CURRENCY: Final = {"CA": "CAD", "US": "USD"}  # the two whose "$" has to be told apart
-_CODE = r"(?:CAD|USD|EUR|GBP|AUD|CA|US|C|A)"
-_AMOUNT = rf"(?:\$?{_CODE}\s?)?[$€£]?\s?(\d{{1,3}}(?:,\d{{3}})+|\d{{2,6}})(?:\.\d\d)?\s?([kK]\b)?"
-_RANGE = re.compile(rf"{_AMOUNT}\s*(?:{_CODE}\s*)?(?:-|–|—|\bto\b|\band\b)\s*{_AMOUNT}")  # noqa: RUF001
-_WORDS = {
-    "CAD": re.compile(r"\bCAD\b|\bCA?\$|\bCanad\w*|\bCAN\b"),
-    "USD": re.compile(r"\bUSD\b|\bUS\$|\bU\.S\.|\bUS\b|\bUnited States\b"),
-}
-_OTHER_MONEY = re.compile(r"€|£|\b(?:EUR|GBP|AUD)\b")
-_NOT_BASE = re.compile(r"\bOTE\b|on[- ]target|bonus|commission|equity|\bhour|per month|monthly", re.IGNORECASE)
 _LEAST, _MOST = 20_000, 1_000_000  # a yearly wage, not a headcount or the size of a fund
 
 _PAY = re.compile(r"\b(?:salar(?:y|ies)|compensation|pay|wages?|remuneration|ctc)\b")
@@ -42,34 +31,5 @@ def pay_amount(text: str) -> str:
     code = named.group() if named else ""
     if not _LEAST <= amount <= _MOST:
         return ""
-    return f"{'$' if code in ('', *_WORDS) else ''}{amount:,} {code}".strip()
-
-
-def _currency(line: str, start: int, end: int) -> str:
-    """The currency of one range: from its own words, then what stands around it, then the line."""
-    for text in (line[start:end], line[end:end + 22], line[max(0, start - 60):start], line):
-        named = [code for code, words in _WORDS.items() if words.search(text)]
-        if _OTHER_MONEY.search(text):
-            return "other"
-        if named:
-            return named[0] if len(named) == 1 else "unclear"
-    return ""
-
-
-def top_of_range(posting: str, country: str | None) -> str:
-    """"$175,000 CAD": the highest yearly base pay the posting offers in this country, or "" when it names none."""
-    home = _CURRENCY.get(country or "")
-    if home is None:
-        return ""
-    found: list[tuple[str, int]] = []
-    for line in posting.splitlines():
-        for hit in _RANGE.finditer(line):
-            low, high = (int(n.replace(",", "")) * (1000 if k else 1) for n, k in (hit.group(1, 2), hit.group(3, 4)))
-            money = re.search(r"[$€£]|\b(?:CAD|USD)\b", line[max(0, hit.start() - 4):hit.end() + 5])
-            around = line[max(0, hit.start() - 45):hit.start()] + " " + line[hit.end():hit.end() + 12]
-            if money and _LEAST <= low <= high <= _MOST and not _NOT_BASE.search(around):
-                found.append((_currency(line, hit.start(), hit.end()), high))
-    said = [high for code, high in found if code == home]
-    if not said and all(code == "" for code, _ in found):  # a bare "$" is the country's own when nothing says otherwise
-        said = [high for _, high in found]
-    return f"${max(said):,} {home}" if said else ""
+    dollar = "$" if code in ("", "CAD", "USD") else ""
+    return f"{dollar}{amount:,} {code}".strip()

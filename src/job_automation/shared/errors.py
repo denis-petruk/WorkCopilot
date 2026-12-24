@@ -36,14 +36,6 @@ class SendReviewRequiredError(CandidateNotReadyError):
         self.releasable = releasable  # withheld lines the owner may let go
 
 
-class StaleRevisionError(DomainError):
-    """The caller's Candidate revision is no longer current."""
-
-
-class SingleActiveCandidateError(DomainError):
-    """A different Candidate already occupies the active slot."""
-
-
 class SchemaVersionMismatchError(DomainError):
     """The persisted schema version cannot be read by this application."""
 
@@ -57,26 +49,4 @@ class PathTraversalError(PersistenceError):
 
 
 class DocumentDecodeError(DomainError):
-    """An imported document could not be decoded safely."""
-
-
-class EmptyDocumentError(DocumentDecodeError):
-    """The document contains no extractable text."""
-
-
-class UnsupportedMediaTypeError(DocumentDecodeError):
-    """The input document format is unsupported."""
-
-
-class ArtifactSizeLimitError(DocumentDecodeError):
-    """The document exceeded a configured import limit."""
-
-
-class EncryptedDocumentError(DocumentDecodeError):
-    """The document requires decryption before import."""
-
-
-class ScannedDocumentNeedsOCRError(DocumentDecodeError):
-    """The document needs OCR before import."""
-
-
+    """The résumé file cannot be read; the message is a code that says why."""

@@ -28,7 +28,6 @@ from job_automation.forms.domain.pay import is_pay_expectation
 from job_automation.jobs.domain.policies import normalize_label
 
 Polarity = Literal["affirmative", "negative", "decline"]
-PRONOUNS_DECLINED = "decline"  # stored in ApplicationProfile.pronouns when the user declined to share
 
 _DECLINE = re.compile(r"prefer not|decline|do not wish|don'?t wish|rather not|not to (say|answer|disclose)")
 _NEGATIVE = re.compile(
@@ -42,8 +41,6 @@ _AFFIRMATIVE = re.compile(r"^yes\b|^(i|we) (will|do|have|am|would|did|require)\b
 class PostingContext:
     employer: str
     country: str | None  # ISO code of the one country the posting is for
-    source: str = ""  # where the posting was found
-    pay: str = ""  # the top of the range posted for this country
 
 
 def match_option(value: str, options: Sequence[str]) -> str | None:
@@ -125,17 +122,6 @@ def _legal(field: FormField, candidate: Candidate, posting: PostingContext) -> s
     return _true_option(option, legal_question(field.label) == "sponsorship", entry) if option else None
 
 
-def _pronouns(field: FormField, value: str | None) -> str | None:
-    """The one option that starts with them: "he/him" is "He / Him" and "He/him/his"."""
-    if value in (None, PRONOUNS_DECLINED):  # nobody is asked and nothing is guessed from a name
-        return _pick(field.options, "decline")
-    if not value or not field.options:
-        return _fit(field, value)
-    said = re.findall(r"\w+", value.casefold())
-    hits = [o for o in field.options if said and re.findall(r"\w+", o.casefold())[: len(said)] == said]
-    return hits[0] if len(hits) == 1 else None
-
-
 def _country_name(value: str | None, options: Sequence[str]) -> str | None:
     """A stored country ("CA" or "Canada") in the words of a long list."""
     try:
@@ -151,7 +137,6 @@ def _contact(field: FormField, candidate: Candidate) -> str | None:
     info, text = candidate.personal_info, normalize_label(field.label)
     text = " ".join(re.sub(r"\([^)]*\)|\*", " ", text).split()).strip(" :?")
     home = info.location or Location()
-    born = info.date_of_birth.isoformat() if info.date_of_birth else None
     country = _country_name(home.country, field.options) if field.options else home.country
     details = (
         (r"(?:(?:your|legal) )?(?:preferred )?(?:first|given) name|preferred name|nickname", info.first_name),
@@ -159,7 +144,6 @@ def _contact(field: FormField, candidate: Candidate) -> str | None:
         (r"(?:your )?(?:(?:full|legal) )*name", " ".join(filter(None, (info.first_name, info.last_name)))),
         (r"(?:your )?e-?mail(?: address)?", info.email),
         (r"(?:your )?(?:(?:mobile|cell|contact|primary) )?(?:phone|mobile)(?: number)?", info.phone_number),
-        (r"date of birth|birth ?date|dob", born),
         (r"street address|address line 1", home.street),
         (r"address line 2", home.unit),
         (r"(?:postal|zip)(?: ?/ ?(?:postal|zip))? code|postcode", home.postal_code),
@@ -177,21 +161,14 @@ def _contact(field: FormField, candidate: Candidate) -> str | None:
     return _fit(field, next((url for kind, url in links if kind and kind in text), None))
 
 
-def shown_to_owner(label: str) -> bool:
-    """Code answers more than the owner said in so many words, so the owner is shown the answer."""
-    return is_legal_fact(label) or is_pay_expectation(label)
-
-
 def confirmed_answer(field: FormField, candidate: Candidate, posting: PostingContext) -> str | None:
     """What the confirmed profile puts in this field, or None when code has no answer."""
     if is_pay_expectation(field.label):
-        return posting.pay or None if field.kind in ("text", "textarea") and not field.options else None
+        return None  # the model reads the range in the posting
     if is_legal_fact(field.label):
         return _legal(field, candidate, posting)
-    if is_eeo(field.label):
+    if is_eeo(field.label) or re.search(r"\bpronouns?\b", normalize_label(field.label)):
         return _pick(field.options, "decline")
-    if re.search(r"\bpronouns?\b", normalize_label(field.label)):
-        return _pronouns(field, candidate.application_profile.pronouns)
     return _contact(field, candidate)
 
 

@@ -1,4 +1,4 @@
-"""Pay questions: the top of the posted range for the applicant's country, else one amount the model estimates."""
+"""Pay questions: the model reads the posted range or estimates; code takes one plausible amount."""
 
 from __future__ import annotations
 
@@ -6,30 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from job_automation.forms.domain.pay import is_pay_expectation, pay_amount, top_of_range
+from job_automation.forms.domain.pay import is_pay_expectation, pay_amount
 from tests.support.forms_rig import _KNOWN, _field, _form, _Rig, _select, _sync
 from tests.support.html_page import HtmlPage
 
 _BAND = "Within the band? Are your salary expectations for this role within the posted salary band (if applicable)?"
 _EXPECT = "What are your salary expectations (annually)?"
-
-
-@pytest.mark.parametrize(("posting", "top"), [
-    ("$130,000 — $175,000 CAD\n$155,000 — $215,000 USD\n$150,000 — $205,000 USD", "$175,000 CAD"),
-    ("$113,645 - $191,000 for the US and $106,675 - $138,050 for Canada.", "$138,050 CAD"),
-    ("between CA$125,280 - CA$210,600/year, with an expected On Target Earnings (OTE) between CA$139,200 - CA$234,000",
-     "$210,600 CAD"),
-    ("Base pay range per year: $101,000 - $175,000", "$175,000 CAD"), ("CAD 123,000–140,000", "$140,000 CAD"),
-    ("Pay: $120k - $150k CAD", "$150,000 CAD"),
-    ("The US base salary range is $130,000-$175,000.", ""), ("$128,100 — $223,600 USD", ""),
-    ("CAD $46 - CAD $53 per hour", ""), ("between 100,000 and 175,000 developers", ""), ("€60,000 - €80,000", ""),
-])  # fmt: skip
-def test_the_top_is_the_yearly_base_pay_posted_for_canada(posting: str, top: str) -> None:
-    assert top_of_range(posting, "CA") == top
-
-
-def test_a_country_without_a_known_dollar_has_no_top() -> None:
-    assert top_of_range("$100,000 - $120,000", None) == top_of_range("$100,000 - $120,000", "AU") == ""
 
 
 @pytest.mark.parametrize(("label", "expectation"), [
@@ -56,31 +38,22 @@ def _posted(rig: _Rig, text: str) -> None:
     rig.job = rig.job.model_copy(update={"text": text})
 
 
-@_sync
-async def test_code_types_the_posted_top_without_a_model(tmp_path: Path) -> None:
-    rig = _Rig(tmp_path)
-    _posted(rig, "$130,000 — $175,000 CAD")
-    page = HtmlPage([_form(*_KNOWN, _field("e", _EXPECT), final=True)])
-    assert await rig.fill(page) == () and rig.writer.requests == []
-    assert page.values["e"] == "$175,000 CAD"
-
-
 @pytest.mark.parametrize(("said", "left"), [("$115,000 CAD", ()), ("It depends", (_EXPECT,))])
 @_sync
-async def test_without_a_range_the_small_model_estimates_the_median(
+async def test_the_model_is_told_whose_range_to_read_and_one_amount_is_taken(
     tmp_path: Path, said: str, left: tuple[str, ...]
 ) -> None:
     rig = _Rig(tmp_path, answers={"e": said})
     page = HtmlPage([_form(*_KNOWN, _field("e", _EXPECT), final=True)])
     assert await rig.fill(page) == left
     (request,) = rig.writer.requests
-    assert "median" in request.pay and "Toronto" in request.pay
+    assert "Toronto" in request.home and request.posting_text  # whose range to read, and where it stands
 
 
 @_sync
-async def test_the_model_picks_the_option_that_holds_the_top(tmp_path: Path) -> None:
+async def test_the_model_picks_the_option_from_the_posted_range(tmp_path: Path) -> None:
     rig = _Rig(tmp_path, answers={"e": "$160k+"})
     _posted(rig, "$130,000 — $175,000 CAD")
     page = HtmlPage([_form(*_KNOWN, _select("e", _EXPECT, ("Under $160k", "$160k+"), blank=""), final=True)])
     assert await rig.fill(page) == () and page.values["e"] == "$160k+"
-    assert "$175,000 CAD" in rig.writer.requests[0].pay
+    assert "$175,000 CAD" in rig.writer.requests[0].posting_text

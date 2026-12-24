@@ -1,47 +1,32 @@
-"""Native advisory locks shared by every process using one app-data root."""
+"""One program at a time per data folder."""
 
 from __future__ import annotations
 
 import fcntl
 import os
-import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
-from job_automation.infrastructure.storage.sqlite import private_directory
+from job_automation.infrastructure.storage.sqlite import private_directory, require_private_file
 from job_automation.shared.errors import PersistenceError
 
 
-class Lease:
-    """An acquired advisory lease; releasing twice is harmless."""
-
-    def __init__(self, descriptor: int) -> None:
-        self._descriptor: int | None = descriptor
-
-    def release(self) -> None:
-        descriptor, self._descriptor = self._descriptor, None
-        if descriptor is not None:
-            os.close(descriptor)  # closing releases the lock
-
-
-class AdvisoryLock:
-    """One exclusive, non-blocking advisory lock file for an app-data root."""
-
-    def __init__(self, path: Path) -> None:
-        self.path = path.absolute()
-
-    def try_acquire(self) -> Lease | None:
-        private_directory(self.path.parent)
-        try:
-            descriptor = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        except OSError:
-            raise PersistenceError("lock:unsafe_lock_file") from None
-        info = os.fstat(descriptor)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            os.close(descriptor)
-            raise PersistenceError("lock:unsafe_lock_file")
+@contextmanager
+def exclusive(path: Path) -> Iterator[bool]:
+    """Whether this program now holds the lock file; it is let go at the end of the block."""
+    private_directory(path.parent)
+    try:
+        descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        raise PersistenceError("lock:unsafe_lock_file") from None
+    try:
+        require_private_file(os.fstat(descriptor))
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            os.close(descriptor)
-            return None
-        return Lease(descriptor)
+            yield False
+        else:
+            yield True
+    finally:
+        os.close(descriptor)  # closing releases the lock

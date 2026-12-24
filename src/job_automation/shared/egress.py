@@ -12,7 +12,6 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, fields
-from datetime import UTC, datetime
 
 from pydantic import BaseModel
 
@@ -21,7 +20,6 @@ from job_automation.shared.llm import (
     LLMRequest,
     LLMResult,
 )
-from job_automation.shared.llm_trace import run_trace_fields
 
 EMAIL = re.compile(r"(?i)[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 PHONE = re.compile(
@@ -398,10 +396,7 @@ class EgressGuard(LLMPort):
         count = sum(found.values())
         self.masked += count
         if count and self._record is not None:
-            self._record({
-                "ts": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"), "event": "egress.masked",
-                "count": count, "kinds": ",".join(sorted(found)), **run_trace_fields(),
-            })  # fmt: skip
+            self._record({"event": "egress.masked", "count": count, "kinds": ",".join(sorted(found))})
 
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
         known, found = self._known(), Counter[str]()

@@ -25,7 +25,7 @@ Cache = dict[tuple[str, str], Extracted]
 def extract(world: World, cases: list[Case], cache: Cache, who: str) -> Cache:
     """One posting at a time; a failure is kept as a failure and not retried by another stage."""
     assert world.confirmed is not None
-    reader = build_job_reader(world.settings, world.database, world.confirmed, llm_port=world.router)
+    reader = build_job_reader(world.settings, world.confirmed, llm_port=world.router)
 
     async def run() -> None:
         for case in cases:

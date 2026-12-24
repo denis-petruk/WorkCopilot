@@ -15,7 +15,6 @@ from job_automation.tailoring.domain.documents import (
     MAX_BULLETS,
     Document,
     DocumentPair,
-    GateResult,
     ResumeParts,
     TailoringError,
     TailoringFacts,
@@ -59,8 +58,6 @@ class TailoringService:
     port: TailoringPort
     candidate: Callable[[], Candidate | None]
     today: Callable[[], date] = date.today
-    unprintable: Callable[[Job, DocumentPair], str] = lambda job, pair: ""
-    """Why the two cannot be printed: one of ``NO_PDF``, or nothing."""
 
     def prepare(self, job: Job) -> _Work:
         profile = self.candidate()
@@ -101,13 +98,13 @@ class TailoringService:
         flags = [flag for flag, on in (("bullet_dropped", checked.removed), ("own_words", () in checked.lines)) if on]
         return Document(text=render_resume(work.evidence, " ".join(summary), lines), flags=tuple(flags))
 
-    async def gated(self, job: Job) -> GateResult:
+    async def gated(self, job: Job) -> DocumentPair:
         """One draft; a letter that fails its check is written once more. Still failing means the job is skipped."""
         work = self.prepare(job)
         draft = await self.port.draft(work.request)
         resume = self._resume(work, draft.resume)
         letter, feedback = self._letter(work, draft.letter)
-        if rewritten := bool(letter.flags):
+        if letter.flags:
             try:
                 again = await self.port.rewrite_letter(work.request, letter.text, feedback)
                 letter, _ = self._letter(work, again, last=True)
@@ -115,7 +112,4 @@ class TailoringService:
                 raise  # an outage is not this posting's fault
             except LLMError:
                 pass  # no usable answer: the letter keeps its flag and the job is skipped
-        pair = DocumentPair(resume=resume, letter=letter)
-        if reason := self.unprintable(job, pair):
-            pair = pair.model_copy(update={"resume": resume.model_copy(update={"flags": (*resume.flags, reason)})})
-        return GateResult(pair, rewritten)
+        return DocumentPair(resume=resume, letter=letter)

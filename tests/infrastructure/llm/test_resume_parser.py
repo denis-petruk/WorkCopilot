@@ -7,11 +7,10 @@ import asyncio
 import pytest
 from pydantic import BaseModel
 
-from job_automation.candidate.domain.extraction import stated_lines
 from job_automation.candidate.domain.intake import ExtractedResume, without_invalid
 from job_automation.infrastructure.llm.common import room_for_answer
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
-from job_automation.shared.errors import EmptyDocumentError
+from job_automation.shared.errors import DocumentDecodeError
 from job_automation.shared.llm import (
     LLMContextOverflow,
     LLMMessage,
@@ -77,7 +76,7 @@ def test_a_busy_model_is_not_asked_again_here_and_an_empty_resume_is_not_sent() 
     with pytest.raises(LLMTimeout):
         _read(model)
     assert len(model.calls) == 1
-    with pytest.raises(EmptyDocumentError):
+    with pytest.raises(DocumentDecodeError):
         _read(_Model(), " \n")
 
 
@@ -104,19 +103,6 @@ def test_a_bad_value_costs_only_itself(field: str, value: object) -> None:
     read = without_invalid({"experience": [role, {"company": "No Title"}], field: value})
     assert isinstance(read, ExtractedResume)
     assert read.experience and [(r.company, r.location) for r in read.experience] == [("Harbor Mills", None)]
-
-
-@pytest.mark.parametrize(
-    "line",
-    [
-        "• Vector search, reranking — current study and a planned production portfolio project.",
-        "• Stream processing; no completed hands-on streaming implementation claimed.",
-        "- Container orchestration (currently learning)",
-    ],
-)
-def test_a_line_that_says_the_work_is_not_done_supports_no_skill(line: str) -> None:
-    done = "- Planned and delivered the berth booking migration; no completed booking was lost."
-    assert stated_lines(f"{done}\n{line}\n") == [done]
 
 
 _CV_TEXT = ("Built synthetic résumé index tooling for offline tests; documented intake evidence. " * 200)[:16_000]

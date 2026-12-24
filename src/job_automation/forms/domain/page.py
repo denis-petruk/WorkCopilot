@@ -29,7 +29,6 @@ class PageSnapshot(DomainModel):
     fields: tuple[FormField, ...] = ()
     frames: tuple[str, ...] = ()
     markers: tuple[str, ...] = ()
-    final: bool = False
     auth: bool = False  # a sign-in page
     url: str = ""
 

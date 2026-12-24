@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from job_automation.candidate.domain.contacts import read_contacts
 from job_automation.candidate.domain.dates import in_order, iso_date
+from job_automation.candidate.domain.identity import withhold_identity
 from job_automation.candidate.domain.privacy import PLACEHOLDER_HARD_PII as H
 from job_automation.candidate.domain.privacy import (
     match_text,
@@ -16,6 +16,7 @@ from job_automation.candidate.domain.privacy import (
     scrub_pii,
 )
 from job_automation.entrypoints.config import AppSettings, ConfigurationError
+from job_automation.shared.egress import mask
 
 
 @pytest.mark.parametrize(
@@ -75,7 +76,7 @@ def test_no_hard_identifier_survives_the_scrub(raw: str) -> None:
 
 @pytest.mark.parametrize("url", ["linkedin.com/in/jane-doe-9876543210", "https://www.linkedin.com/in/jane-doe-123456789"])
 def test_digits_in_a_profile_name_are_not_a_hard_identifier(url: str) -> None:
-    assert redact_hard_pii(url) == (url, ())
+    assert redact_hard_pii(url) == url
 
 
 @pytest.mark.parametrize(
@@ -86,20 +87,19 @@ def test_digits_in_a_profile_name_are_not_a_hard_identifier(url: str) -> None:
         "__123 Sample Street__\n*Unit 5*\n**Fixture City, ON**\n_A1A 1A1_\n+44 20 7946 0958",
     ],
 )
-def test_the_header_address_is_read_and_never_shown_in_repr(header: str) -> None:
-    found = read_contacts(f"Pat Doe\n{header}\n\nExperience\nDeveloper, Acme Corp\nToronto, ON\n")
-    place = found.info.location
-    assert place is not None
-    assert (place.street, place.unit, place.city, place.region) == ("123 Sample Street", "5", "Fixture City", "ON")
-    assert (place.postal_code, place.country, found.info.phone_number) == ("A1A 1A1", "Canada", "+44 20 7946 0958")
-    assert "Sample" not in repr(found)
+def test_the_header_address_is_never_sent_or_shown_in_repr(header: str) -> None:
+    held = withhold_identity(f"Pat Doe\n{header}\n\nExperience\nDeveloper, Acme Corp\nToronto, ON\n", ("Pat", "Doe"))
+    known = held.identifiers
+    assert "[ADDRESS]" in mask("Lives at 123 Sample Street now", known)[0]
+    assert known.postal_codes == ("A1A 1A1",) and known.phones == ("+44 20 7946 0958",)
+    assert "Sample" not in held.text and "Sample" not in repr(held)
 
 
 @pytest.mark.parametrize(
-    ("text", "expected", "flags"),
+    ("text", "expected"),
     [
         *(
-            (f"Maya Lin\n{line}\nSkills\nPython\n", f"Maya Lin\n{H}\nSkills\nPython\n", _HARD)
+            (f"Maya Lin\n{line}\nSkills\nPython\n", f"Maya Lin\n{H}\nSkills\nPython\n")
             for line in (
                 "SSN: 123-45-6789",
                 "SIN: 123 456 789",
@@ -109,18 +109,17 @@ def test_the_header_address_is_read_and_never_shown_in_repr(header: str) -> None
             )
         ),
         (
-            "Maya Lin\nReference 123456789\nSkills\nPython\n", f"Maya Lin\nReference {H}\nSkills\nPython\n", _UNSURE,
+            "Maya Lin\nReference 123456789\nSkills\nPython\n", f"Maya Lin\nReference {H}\nSkills\nPython\n",
         ),
         (
             "DOB:\n1990\nPassport\nABCDEFG\nEducation: Synthetic Institute, 2020-09 to 2024-05",
             f"{H}\nEducation: Synthetic Institute, 2020-09 to 2024-05",
-            _BOTH,
         ),
-        ("Synthetic credentials and skills", "Synthetic credentials and skills", ()),
+        ("Synthetic credentials and skills", "Synthetic credentials and skills"),
     ],
 )
-def test_hard_pii_patterns_and_labels_are_redacted(text: str, expected: str, flags: tuple[str, ...]) -> None:
-    assert redact_hard_pii(text) == (expected, flags)
+def test_hard_pii_patterns_and_labels_are_redacted(text: str, expected: str) -> None:
+    assert redact_hard_pii(text) == expected
 
 
 @pytest.mark.parametrize(
@@ -178,5 +177,5 @@ def test_an_invisible_null_character_neither_crashes_the_scrub_nor_hides_a_numbe
     safe = scrub_pii("Built\x00 services\nPhone 416\x00-555-0147\nSIN 046\x00 454 286\n")
     assert safe.startswith("Built services\n") and "\x00" not in safe
     assert not any(digits in safe for digits in ("555", "0147", "454", "286"))
-    assert redact_hard_pii("046\x00-454-286")[0] == redact_hard_pii("046-454-286")[0] == H
+    assert redact_hard_pii("046\x00-454-286") == redact_hard_pii("046-454-286") == H
     assert match_text("\x7f\ue001Entity Framework Core\x00") == "entity framework core"

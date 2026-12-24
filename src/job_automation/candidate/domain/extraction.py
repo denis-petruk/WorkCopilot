@@ -16,45 +16,21 @@ from job_automation.candidate.domain.models import (
     Location,
     PositionLocation,
     is_http_url,
-    is_prose_employment_type,
 )
 from job_automation.candidate.domain.privacy import (
-    LocalPIIExtraction,
     match_text,
     recognize_country_name,
-    resume_heading,
     sanitize_redacted_values,
-    strip_control_glyphs,
 )
 from job_automation.shared.egress import bare_link
 from job_automation.shared.errors import CandidateInvariantError
 
-_NOT_DONE = re.compile(  # planned work and current study prove nothing
-    r"\bnot yet verified\b|\bunverified\b|\bplanned (?:portfolio|projects?|skills?|learning|study|roadmap)\b|"
-    r"\b(?:learning|study) (?:plan|roadmap)\b|\b(?:future|upcoming) (?:projects?|skills?|learning)\b|"
-    r"\bcurrent(?:ly)? (?:study|studying|learning)\b|\bstudying for\b|\bno (?:completed )?hands-on\b",
-    re.IGNORECASE,
-)
 _WORKPLACE = re.compile(r"\(\s*(?:hybrid|on-?site)\s*\)|\s*[|·/—–-]\s*(?:hybrid|on-?site)\b", re.IGNORECASE)
 _EXPECTED = re.compile(r"expected\b[\s:,-]*", re.IGNORECASE)
 _PROSE = {"description", "highlights", "coursework", "interests", "professional_summary"}
 _DATES = {"start_date", "end_date", "date"}
-_FREE = {"location_country", "end_date_status", "type"}  # the owner checks the country; code reads the others
+_FREE = {"end_date_status", "type"}
 _ENTRIES = ("experience", "projects", "education", "credentials", "skills", "languages")
-
-
-def stated_lines(text: str) -> list[str]:
-    """The résumé without planned work and current study; a planned title takes its section with it."""
-    kept, planned = [], False
-    for line in filter(None, (strip_control_glyphs(raw).strip() for raw in text.splitlines())):
-        not_done = bool(_NOT_DONE.search(line))
-        if resume_heading(line):
-            planned = False
-        elif not_done and line[0].isalpha() and not line.endswith("."):
-            planned = True
-        if not (planned or not_done):
-            kept.append(line)
-    return kept
 
 
 def _words(text: str) -> list[str]:
@@ -70,8 +46,7 @@ class _Source:
     """The résumé text that every value is looked up in."""
 
     def __init__(self, text: str) -> None:
-        stated = "\n".join(stated_lines(text))
-        words = _words(stated)
+        words = _words(text)
         self.words, self.joined, self.whole = {*map(_stem, words)}, "".join(words), text.casefold()
 
     def supports(self, field: str, value: str) -> bool:
@@ -130,14 +105,12 @@ def _employment(payload: ExtractedResume) -> list[dict[str, object]]:
     """Positions grouped under the employer they name."""
     employers: dict[str, tuple[str, list[object]]] = {}
     for role in payload.experience:
-        highlights, kind = list(role.highlights), role.employment_type
-        if kind and is_prose_employment_type(kind):
-            highlights, kind = [*highlights, kind.strip()], None
         ongoing = (role.end_date or "").strip().casefold() in {"present", "current", "now"}
         dates = _span(role.start_date, role.end_date)
         employers.setdefault(match_text(role.company), (role.company, []))[1].append({
-            "title": role.title, "employment_type": kind, "location": position_location(role.location), **dates,
-            "is_current": ongoing if ongoing or dates["end_date"] else None, "highlights": highlights,
+            "title": role.title, "employment_type": role.employment_type,
+            "location": position_location(role.location), **dates,
+            "is_current": ongoing if ongoing or dates["end_date"] else None, "highlights": role.highlights,
         })  # fmt: skip
     return [{"company": company, "positions": positions} for company, positions in employers.values()]
 
@@ -163,22 +136,11 @@ def _skills(payload: ExtractedResume) -> list[dict[str, str | None]]:
     return list(rows.values())
 
 
-def map_extracted_resume(
-    payload: ExtractedResume, local: LocalPIIExtraction | None = None, *, candidate_id: str | None = None
-) -> Candidate:
-    """The profile; contact details come from the local scan, the model gives only a country the scan lacks."""
-    found = local or LocalPIIExtraction()
-    place = Location(
-        street=found.street, unit=found.unit, city=found.city, region=found.region, postal_code=found.postal_code,
-        country=found.country or recognize_country_name(payload.location_country or ""),
-    )  # fmt: skip
+def map_extracted_resume(payload: ExtractedResume) -> Candidate:
+    """The profile without the person: the owner types their contacts."""
     try:
         return Candidate.model_validate({
-            "candidate_id": candidate_id or f"cand-{uuid4().hex}",
-            "personal_info": {
-                "email": found.email, "phone_number": found.phone_number,
-                "location": place if place != Location() else None,
-            },
+            "candidate_id": f"cand-{uuid4().hex}",
             "professional_summary": payload.professional_summary, "employment": _employment(payload),
             "projects": [
                 {**project.model_dump(), "tech_stack": ", ".join(project.skills) or None}

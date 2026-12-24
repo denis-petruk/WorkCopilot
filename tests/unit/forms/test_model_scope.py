@@ -9,8 +9,8 @@ import pytest
 
 from job_automation.candidate.domain.models import Location
 from job_automation.forms.domain.fill import (
-    hard_pii_category,
     invented_contact,
+    is_sensitive,
     may_ask,
     may_send,
     still_empty,
@@ -205,7 +205,8 @@ async def test_only_a_required_open_question_is_drafted_and_nothing_private_is_s
         "# Mina Example\nmina@example.test\n## Summary\nBackend engineer.\nDate of birth: 1990-01-01"
     ))
 
-    assert left == ("SSN",) and page.values["why"] == "I enjoy backend work." and "fun" not in page.values
+    assert left == ("Date of birth", "SSN")
+    assert page.values["why"] == "I enjoy backend work." and "fun" not in page.values
     [request] = rig.writer.requests
     assert [q.id for q in request.questions] == ["why"] and "Backend engineer." in rig.writer.seen()
     for private in ("f_dob", "SSN", "1990-01-01", "1990-02-03", "mina@example.test", "555-0100"):
@@ -260,24 +261,21 @@ async def test_what_only_the_owner_may_say_is_never_sent(tmp_path: Path, questio
 
 
 _HARD_PII = [
-    ("SSN", "hard_pii"),
-    ("SIN", "hard_pii"),
-    ("Social Insurance Number", "hard_pii"),
-    ("Government ID", "hard_pii"),
-    ("Gov ID", "hard_pii"),
-    ("Passport number", "hard_pii"),
-    ("Security clearance", "hard_pii"),
-    ("Date of birth", "hard_pii"),
-    ("DOB", "hard_pii"),
-    ("First name", None),
-    ("Why us?", None),
-    ("Since when are you available?", None),
+    "SSN",
+    "SIN",
+    "Social Insurance Number",
+    "Government ID",
+    "Gov ID",
+    "Passport number",
+    "Security clearance",
+    "Date of birth",
+    "DOB",
 ]
 
 
-@pytest.mark.parametrize(("label", "category"), _HARD_PII)
-def test_hard_pii_labels(label: str, category: str | None) -> None:
-    assert hard_pii_category(label) == category
+@pytest.mark.parametrize("label", _HARD_PII)
+def test_a_question_for_a_hard_identifier_is_never_the_models(label: str) -> None:
+    assert is_sensitive(label) and not may_send(label)
 
 
 

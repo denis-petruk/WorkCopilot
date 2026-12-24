@@ -8,7 +8,7 @@ from job_automation.candidate.domain.dates import EducationEndStatus
 from job_automation.candidate.domain.models import NonBlank
 
 # Bump when the prompt, the check or the mapping changes: the same file is then read again.
-RESUME_EXTRACTION_VERSION = "resume-extraction-v21"
+RESUME_EXTRACTION_VERSION = "resume-extraction-v22"
 
 
 class _Read(BaseModel):
@@ -70,7 +70,6 @@ class ExtractedLanguage(_Read):
 
 
 class ExtractedResume(_Read):
-    location_country: str | None = None
     professional_summary: str | None = None
     experience: list[ExtractedExperience] = []
     projects: list[ExtractedProject] = []

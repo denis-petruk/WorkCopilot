@@ -98,8 +98,10 @@ def test_every_browser_read_is_mapped() -> None:
 
 
 def test_submitted_closed_page_is_page_error() -> None:
+    page = ChromePage(_Boom())  # type: ignore[arg-type]
+    page._before_submit = ("https://jobs.example.test/jobs/1", frozenset())
     with pytest.raises(PageError) as info:
-        asyncio.run(ChromePage(_Boom()).submitted())  # type: ignore[arg-type]
+        asyncio.run(page.submitted())
     assert info.value.__context__ is None
 
 
@@ -145,11 +147,6 @@ class _Tab:
         self.url, self.text = self.after
 
 
-@pytest.fixture
-def _short_wait(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(chrome_page, "_CONFIRM_TIMEOUT_S", 0.05)
-
-
 @pytest.mark.parametrize(
     ("url", "text", "confirmed"),
     [
@@ -160,7 +157,6 @@ def _short_wait(monkeypatch: pytest.MonkeyPatch) -> None:
         ("https://jobs.example.test/login", "Sign in", False),
     ],
 )
-@pytest.mark.usefixtures("_short_wait")
 def test_submitted_needs_a_confirmation_that_is_new(url: str, text: str, confirmed: bool) -> None:
     async def go() -> bool:
         tab = _Tab(url, text)
@@ -172,7 +168,6 @@ def test_submitted_needs_a_confirmation_that_is_new(url: str, text: str, confirm
     assert asyncio.run(go()) is confirmed
 
 
-@pytest.mark.usefixtures("_short_wait")
 def test_a_human_click_is_seen_after_arming_and_never_without() -> None:
     async def go() -> tuple[bool, bool]:
         tab = _Tab(f"{_URL}/confirmation", "Thank you for applying.")

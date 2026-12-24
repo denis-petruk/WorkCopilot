@@ -6,14 +6,12 @@ import os
 import sqlite3
 import stat
 import tempfile
-import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
 
-from job_automation.jobs.domain.models import JobModel
 from job_automation.shared.errors import PathTraversalError, PersistenceError, SchemaVersionMismatchError
 
 _MIGRATIONS = (
@@ -93,19 +91,6 @@ class SQLiteDatabase:
         connection = sqlite3.connect(self.path, timeout=_BUSY_S, isolation_level=None)
         try:
             connection.row_factory = sqlite3.Row
-            # A concurrent first-open can make the WAL transition return BUSY before SQLite waits.
-            deadline = time.monotonic() + _BUSY_S
-            while True:
-                try:
-                    mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
-                except sqlite3.OperationalError as exc:
-                    if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
-                        raise
-                    time.sleep(0.01)
-                else:
-                    break
-            if mode != "wal":
-                raise PersistenceError("sqlite:wal_unavailable")
             connection.execute("PRAGMA foreign_keys = ON")
         except BaseException:
             connection.close()
@@ -158,26 +143,3 @@ class SQLiteDatabase:
             return tuple(applied)
 
 
-class SQLiteJobModelCache:
-    """Validated job models keyed by JD hash and prompt version; an invalid row is a miss."""
-
-    def __init__(self, database: SQLiteDatabase) -> None:
-        self._database = database
-
-    def get(self, jd_sha256: str, prompt_version: str) -> JobModel | None:
-        with self._database.transaction(write=False) as connection:
-            row = connection.execute(
-                "SELECT model_json FROM job_model_cache WHERE jd_sha256 = ? AND prompt_version = ?",
-                (jd_sha256, prompt_version),
-            ).fetchone()
-        try:
-            return None if row is None else JobModel.model_validate_json(row["model_json"])
-        except ValueError:
-            return None
-
-    def put(self, jd_sha256: str, prompt_version: str, model: JobModel) -> None:
-        with self._database.transaction() as connection:
-            connection.execute(
-                "INSERT OR REPLACE INTO job_model_cache VALUES (?, ?, ?, ?)",
-                (jd_sha256, prompt_version, model.model_dump_json(), datetime.now(UTC).isoformat()),
-            )

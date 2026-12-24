@@ -157,9 +157,9 @@ def _decode(data: bytes) -> str:
 def _assert_header_apart(text: str) -> None:
     lines = text.splitlines()
     assert "Zephyrine Quillfeather" in lines
-    held = withhold_identity(text, owner_words(text, owner_name="Zephyrine Quillfeather"))
-    local = held.local
-    assert local.email == "alex@example.test" and local.phone_number and local.phone_number.endswith("416-555-0147")
+    held = withhold_identity(text, owner_words(text, "Zephyrine Quillfeather"))
+    known = held.identifiers
+    assert known.emails == ("alex@example.test",) and known.phones[0].endswith("416-555-0147")
     assert any(link.endswith("github.com/zq-synthetic") for link in held.links)
     for private in _PRIVATE:
         assert private not in held.text.casefold(), private

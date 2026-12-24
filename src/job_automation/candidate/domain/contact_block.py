@@ -399,7 +399,7 @@ def _never_sent(line: str, name: _Name) -> bool:
     """The owner cannot release this line: it holds a contact, an identifier, somebody's name or a sensitive fact."""
     return (
         _identifying(line, name.parts) or _sensitive(line) or bool(_REFEREE.search(line) or _OTHER_PERSON.search(line))
-        or redact_hard_pii(line)[0].strip() != line.strip()
+        or redact_hard_pii(line).strip() != line.strip()
         or mask(line, Identifiers(names=tuple(name.words)))[0] != line
     )  # fmt: skip
 
@@ -508,7 +508,8 @@ def private_values(lines: tuple[str, ...]) -> Private:
         phones = [line[a:b] for a, b in phone_spans(line) if not _POSTAL.fullmatch(line[a:b].strip())]
         emails = EMAIL.findall(line) + [m[0] for m in _SPELLED_EMAIL.finditer(line)]
         links = [m[0].rstrip(".,)") for m in _SOCIAL.finditer(line)]
-        more = (phones, emails, filter(_street, parts), _POSTAL.findall(line) + weak, links, _accounts(line))
+        codes = _POSTAL.findall(line.replace("_", " ")) + weak
+        more = (phones, emails, filter(_street, parts), codes, links, _accounts(line))
         found = Private(*(tuple(dict.fromkeys((*a, *b))) for a, b in zip(astuple(found), more, strict=True)))
     return found
 

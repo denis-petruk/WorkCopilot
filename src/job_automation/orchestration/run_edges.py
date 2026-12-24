@@ -8,7 +8,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Final, Literal, TypedDict
 
-GRAPH_VERSION: Final[int] = 7
 UNCONFIRMED: Final = "SUBMIT_UNCONFIRMED"  # the owner had the form at Submit, and nobody knows whether it went
 
 
@@ -29,18 +28,9 @@ class SeenRecord:
     stamp: VersionStamp | None
 
 
-# Skip reasons that depend on the profile or on this version of the app. "form:" and "docs:" ones do as well.
-REEVALUABLE: Final[frozenset[str]] = frozenset({
-    "extraction_invalid", "hard_country", "hard_visa", "hard_clearance",
-    "hard_years", "hard_degree", "skills_below_60", "no_required_skills",
-})  # fmt: skip
-
-
 def worth_another_look(seen: SeenRecord, now: VersionStamp) -> bool:
-    """Skipped for something that has changed since: the profile, or how the app reads a posting."""
-    reason = seen.reason or ""
-    can_change = reason in REEVALUABLE or reason.startswith(("form:", "docs:"))
-    return seen.outcome == "skipped" and can_change and seen.stamp != now
+    """Skipped, not by the owner, and the profile or the way the app reads a posting has changed since."""
+    return seen.outcome == "skipped" and seen.reason != "OWNER_SKIPPED" and seen.stamp != now
 
 
 def maybe_sent(seen: SeenRecord) -> bool:

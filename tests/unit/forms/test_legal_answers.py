@@ -153,7 +153,7 @@ def test_only_known_question_forms_are_answered_by_code(label: str, kind: str | 
     for sponsorship in (False, True):
         candidate = _candidate(sponsorship)
         field = FormField(id="f", label=label, kind="select", options=("Yes", "No"), required=True)
-        given = confirmed_answer(field, candidate, PostingContext("X", "CA", "Greenhouse"))
+        given = confirmed_answer(field, candidate, PostingContext("X", "CA"))
         yes = {AUTH: True, SPONSOR: sponsorship, WITHOUT: not sponsorship}.get(kind or "")
         if kind is OWNER:
             assert given is None
@@ -166,20 +166,20 @@ def test_only_known_question_forms_are_answered_by_code(label: str, kind: str | 
 def test_a_current_only_sponsorship_question_is_the_owners_when_sponsorship_is_needed_later() -> None:
     field = FormField(id="f", label="Do you currently require sponsorship to work in Canada?", kind="select",
                       options=_YN, required=True)  # fmt: skip
-    posting = PostingContext("X", None, "Greenhouse")
+    posting = PostingContext("X", None)
     assert confirmed_answer(field, _candidate(False), posting) == "No"
     assert confirmed_answer(field, _candidate(True), posting) is None
 
 
 def _rig(tmp_path: Path, *entries: dict[str, Any]) -> _Rig:
     rig = _Rig(tmp_path)
-    rig.confirm(*(_authorization(**e) for e in entries), notice_period_days=14)
+    rig.confirm(*(_authorization(**e) for e in entries))
     return rig
 
 
 def _answer(rig: _Rig, label: str, options: tuple[str, ...] = _YN, country: str = "CA") -> str | None:
     field = FormField(id="f", label=label, kind="select" if options else "text", options=options, required=True)
-    return confirmed_answer(field, rig.candidate, PostingContext("Acme", country, "Greenhouse"))
+    return confirmed_answer(field, rig.candidate, PostingContext("Acme", country))
 
 
 _CA = {"code": "CA", "authorized": True, "sponsorship": False}
@@ -343,26 +343,26 @@ def test_a_question_that_names_the_employer_is_answered_for_that_employer_only(
     label: str, free: str | None, sponsored: str | None
 ) -> None:
     field = FormField(id="f", label=label, kind="select", options=_YN, required=True)
-    posting = PostingContext("Example Corp", "CA", "Greenhouse")
+    posting = PostingContext("Example Corp", "CA")
     assert confirmed_answer(field, _candidate(False), posting) == free
     assert confirmed_answer(field, _candidate(True), posting) == sponsored
 
 
 def test_an_employer_named_after_a_country_does_not_change_the_country_asked_about() -> None:
     field = FormField(id="f", label="Are you authorized to work for Example Germany?", kind="select", options=_YN)
-    assert confirmed_answer(field, _candidate(False), PostingContext("Example Germany", "CA", "Greenhouse")) == "Yes"
+    assert confirmed_answer(field, _candidate(False), PostingContext("Example Germany", "CA")) == "Yes"
 
 
 @pytest.mark.parametrize("option", ["Yes, I hold a work permit", "Yes, as a citizen", "Yes, but only until June"])
 def test_an_option_that_says_more_than_the_owner_did_is_left_empty(option: str) -> None:
     field = FormField(id="f", label="Are you authorized to work in Canada?", kind="select", options=(option, "No"))
-    assert confirmed_answer(field, _candidate(False), PostingContext("X", "CA", "Greenhouse")) is None
+    assert confirmed_answer(field, _candidate(False), PostingContext("X", "CA")) is None
 
 
 def test_an_option_that_promises_the_other_fact_needs_both_answers() -> None:
     options = ("Yes, I need sponsorship", "No, I am authorized to work for any employer")
     field = FormField(id="f", label="Will you require sponsorship?", kind="select", options=options)
-    posting = PostingContext("X", "CA", "Greenhouse")
+    posting = PostingContext("X", "CA")
     assert confirmed_answer(field, _candidate(False), posting) == options[1]
     needs = field.model_copy(update={"options": ("Yes, I require sponsorship for work authorization", options[1])})
     assert confirmed_answer(needs, _candidate(True), posting) == needs.options[0]
@@ -387,7 +387,7 @@ def test_a_form_that_asks_about_another_country_leaves_the_open_question(other: 
         "named": "Do you require sponsorship to work in Canada?", "other": other,
     }
     fields = [FormField(id=key, kind="select", label=label, options=_YN) for key, label in labels.items()]
-    answers = page_answers(fields, candidate, PostingContext("Example US", "CA", "Greenhouse"))
+    answers = page_answers(fields, candidate, PostingContext("Example US", "CA"))
     assert answers["open"] == expected and answers["named"] == "No"
 
 
@@ -395,19 +395,10 @@ _AFFIRM_STYLE = ("He/him/his", "She/her/hers", "They/them/theirs", "My pronouns 
                  "I prefer to self describe")  # fmt: skip
 
 
-@pytest.mark.parametrize(("said", "options", "expected"), [
-    ("he/him", _AFFIRM_STYLE, "He/him/his"), ("she/her", _AFFIRM_STYLE, "She/her/hers"),
-    ("they/them", _AFFIRM_STYLE, "They/them/theirs"), ("decline", _AFFIRM_STYLE, "I prefer not to say"),
-    ("xe/xem", _AFFIRM_STYLE, None), (None, _AFFIRM_STYLE, "I prefer not to say"),
-    ("he/him", ("He / Him", "She / Her"), "He / Him"), ("xe/xem", (), "xe/xem"), ("decline", (), None),
+@pytest.mark.parametrize(("options", "expected"), [
+    (_AFFIRM_STYLE, "I prefer not to say"), (("He / Him", "She / Her"), None), ((), None),
 ])  # fmt: skip
-def test_pronouns_are_the_owners_words_or_left_empty(
-    said: str | None, options: tuple[str, ...], expected: str | None
-) -> None:
-    candidate = build_candidate(sample_forms_candidate())
-    profile = candidate.application_profile.model_copy(update={"pronouns": said})
+def test_pronouns_are_never_guessed(options: tuple[str, ...], expected: str | None) -> None:
     field = FormField(id="p", label="Pronouns\n", kind="select" if options else "text", options=options, required=True)
-    given = confirmed_answer(
-        field, candidate.model_copy(update={"application_profile": profile}), PostingContext("X", "CA", "Greenhouse")
-    )
-    assert given == expected
+    candidate = build_candidate(sample_forms_candidate())
+    assert confirmed_answer(field, candidate, PostingContext("X", "CA")) == expected

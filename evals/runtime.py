@@ -154,7 +154,7 @@ def world(*, live: bool, recorder: Recorder, candidate: str | None = None) -> It
         if candidate is not None:
             found = Candidate.model_validate(candidates()[candidate])
             confirmed = found.model_copy(update={"send_review_version": SEND_REVIEW_VERSION})  # its lines were checked
-            SQLiteCandidateRepository(database).save(confirmed, expected_revision=None)
+            SQLiteCandidateRepository(database).save(confirmed)
         yield World(settings, database, recorder, Router(settings, recorder), confirmed)
 
 

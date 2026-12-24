@@ -8,7 +8,6 @@ from typing import Any
 from pydantic import AliasChoices, Field, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from job_automation.jobs.ports import GreenhouseBoards
 from job_automation.shared.llm import ModelRole
 
 
@@ -41,7 +40,7 @@ class AppSettings(BaseSettings):
     # Per role; empty means ``nvidia_model``. No other model answers when the role's own is unavailable.
     nvidia_writer_model: str = _named("nvidia/nemotron-3.5-super-vl-120b-a12b", "NVIDIA_WRITER_MODEL")
     nvidia_extract_model: str = _named("", "NVIDIA_EXTRACT_MODEL")
-    greenhouse_boards: GreenhouseBoards | None = None  # None (empty env) = the whole shipped catalog
+    greenhouse_boards: str = Field(default="", pattern=r"^[A-Za-z0-9_,-]*$")  # empty: every board of the shipped list
     daily_application_cap: int = Field(default=10, ge=1)  # the search ends after this many in a day
     trace_enabled: bool = Field(default=True, validation_alias="JOB_AGENT_TRACE")
 

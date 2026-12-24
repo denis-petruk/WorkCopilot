@@ -13,7 +13,6 @@ from job_automation.entrypoints._search import Ending
 from job_automation.entrypoints._web_run import RunController, WebPerson
 from job_automation.jobs.domain.models import Job
 from job_automation.orchestration.form_nodes import plain_reason
-from job_automation.tailoring.domain.documents import HARD_FLAGS
 from tests.support.web_rig import HOSTILE, Page, ScriptedRun, began, documents, serving
 
 
@@ -109,7 +108,7 @@ def test_stop_before_the_work_began_still_ends_it() -> None:
 
 
 @pytest.mark.parametrize("reason", [
-    *(f"docs:{flag}" for flag in sorted(HARD_FLAGS)), "docs:run:pdf_failed:too_long", "docs:run:pdf_failed:charset",
+    "docs:letter_length", "docs:too_long", "docs:not_printable",
     "docs:PersistenceError", "form:ACCOUNT_REQUIRED", "form:CAPTCHA_BLOCKED", "form:FORM_STUCK", "form:PAGE_LIMIT",
     "form:browser_error", "OWNER_SKIPPED", "NOT_SUBMITTED", "REPEAT_APPLICATION",
 ])  # fmt: skip

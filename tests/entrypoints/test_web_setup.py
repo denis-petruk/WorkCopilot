@@ -14,7 +14,6 @@ import pytest
 from job_automation.candidate.domain.identity import candidate_identifiers
 from job_automation.candidate.domain.models import Candidate
 from job_automation.entrypoints import bootstrap
-from job_automation.entrypoints._owner import Owner, Ticked
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.shared import llm_retry
@@ -59,7 +58,7 @@ def test_one_screen_and_one_button_and_nothing_is_sent_before_it(monkeypatch: py
         assert page.state()["step"] == "key"
         assert page.request("POST", "/api/resume", resume_pdf(), headers=PDF_HEADERS)[0] == 409
         assert page.post("/api/key", {"key": KEY})["step"] == "resume"
-        assert page.post("/api/resume", resume_pdf())["step"] == "check"  # the name was certain: no third question
+        assert page.load()["step"] == "check"
         shown = page.details()
         assert {row["key"]: row["value"] for row in shown["contacts"]}["email"] == "alex@example.test"
         assert shown["work"] == [{"country": "", "authorized": "", "sponsorship": ""}]  # nothing is preselected
@@ -97,7 +96,7 @@ def test_a_second_visit_asks_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
         assert run.search == ("Python Developer", "CA") and model.sent == []
 
 
-def test_an_uncertain_name_is_the_third_question(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_name_is_asked_once_and_taken_out(monkeypatch: pytest.MonkeyPatch) -> None:
     model = SyntheticExtract()
     with serving(monkeypatch, ScriptedRun(), model) as page:
         page.post("/api/key", {"key": KEY})
@@ -113,26 +112,11 @@ def test_an_uncertain_name_is_the_third_question(monkeypatch: pytest.MonkeyPatch
     assert _saved().personal_info.last_name == "Quillfeather"
 
 
-def test_the_name_question_never_flashes_while_the_name_is_still_being_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[str] = []
-    with serving(monkeypatch, ScriptedRun(), SyntheticExtract()) as page:
-        page.post("/api/key", {"key": KEY})
-        read = Owner._ingest
-
-        async def polled(data: bytes, name: str, ticked: Ticked | None = None) -> Candidate:
-            seen.append(page.state()["step"])  # what the page's own polling gets at this moment
-            return await read(data, name, ticked)
-
-        monkeypatch.setattr(Owner, "_ingest", staticmethod(polled))
-        assert page.post("/api/resume", resume_pdf())["step"] == "check"
-    assert seen == ["resume"]
-
-
 def test_a_line_the_owner_holds_back_is_never_sent(monkeypatch: pytest.MonkeyPatch) -> None:
     model = SyntheticExtract()
     with serving(monkeypatch, ScriptedRun(), model) as page:
         page.post("/api/key", {"key": KEY})
-        page.post("/api/resume", resume_pdf())
+        page.load()
         private = [row["line"] for row in page.details()["sent"] if "Built internal tools" in row["line"]]
         assert private
         page.post("/api/begin", page.form() | {"private": private})
@@ -143,13 +127,13 @@ def test_a_line_the_owner_holds_back_is_never_sent(monkeypatch: pytest.MonkeyPat
 def test_a_name_corrected_on_the_check_screen_hides_the_lines_again_before_anything_is_sent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The name code read is wrong but certain: "Alex Example" is confirmed by the email, and the owner is another."""
+    """The owner gives one name, and another one on the check screen."""
     wrong = RESUME.replace("Built internal tools", "Quillfeather rota: built internal tools")
     wrong += "\n- Zephyrine Quillfeather presented the tools to 40 people at the town meeting.\n"
     model = SyntheticExtract()
     with serving(monkeypatch, ScriptedRun(), model) as page:
         page.post("/api/key", {"key": KEY})
-        assert page.post("/api/resume", resume_pdf(wrong))["step"] == "check"
+        assert page.load(wrong)["step"] == "check"
         assert "quillfeather" in str(page.details()["sent"]).casefold()  # what the owner sees and corrects
         form = page.form(name="Zephyrine Quillfeather")
         assert "taken out" in _refused(page, form)
@@ -170,7 +154,7 @@ def test_a_kept_work_line_can_be_sent_and_a_personal_one_cannot(monkeypatch: pyt
     model = SyntheticExtract()
     with serving(monkeypatch, ScriptedRun(), model) as page:
         page.post("/api/key", {"key": KEY})
-        page.post("/api/resume", resume_pdf(text))
+        page.load(text)
         kept = {row["shown"]: row for row in page.details()["kept"]}
         assert not any(mark in shown for shown in kept for mark in ("*", "#"))
         club = next(row for shown, row in kept.items() if "Robotics" in shown)
@@ -200,7 +184,7 @@ def test_a_new_resume_keeps_the_other_countries_and_the_contacts_it_lacks(monkey
         page.post("/api/details", form)
         assert len(page.details()["work"]) == 2
 
-        assert page.post("/api/resume", resume_pdf(RESUME + "Extra line\n"))["step"] == "check"
+        assert page.load(RESUME + "Extra line\n")["step"] == "check"
         contacts = {row["key"]: row["value"] for row in page.details()["contacts"]}
         assert contacts["street"] == "1 Sample Street" and len(page.details()["work"]) == 1  # one country is asked
         page.post("/api/begin", page.form(authorized="no", sponsorship="yes"))
@@ -258,7 +242,7 @@ def test_a_resume_that_cannot_be_read_says_why_and_keeps_the_screen(monkeypatch:
 def test_nothing_is_left_of_the_upload_before_the_button(monkeypatch: pytest.MonkeyPatch) -> None:
     with serving(monkeypatch, ScriptedRun()) as page:
         page.post("/api/key", {"key": KEY})
-        page.post("/api/resume", resume_pdf())
+        page.load()
     root = Path(os.environ["JOB_AGENT_APP_DATA_ROOT"])
     assert not [path for path in root.rglob("*") if path.is_file() and path.read_bytes().startswith(b"%PDF")]
 

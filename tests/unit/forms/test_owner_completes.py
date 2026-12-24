@@ -8,7 +8,7 @@ from typing import cast
 
 import pytest
 
-from job_automation.forms.domain.profile_answers import shown_to_owner
+from job_automation.forms.domain.fill import is_legal_fact
 from job_automation.forms.ports import PageError, PageErrorCode
 from tests.support.forms_rig import _KNOWN, _authorization, _field, _form, _Rig, _select, _sync
 from tests.support.html_page import HtmlPage
@@ -50,7 +50,7 @@ async def test_the_unrestricted_right_to_work_is_filled_and_shown(tmp_path: Path
     asked = "Do you have the unrestricted right to work in the country where this role is located?"
     page = HtmlPage([_form(_select("q", asked, ("Yes", "No"), blank=""), final=True)])
     assert await _Rig(tmp_path).fill(page) == ()
-    assert page.values == {"q": "Yes"} and shown_to_owner(asked)
+    assert page.values == {"q": "Yes"} and is_legal_fact(asked)
 
 
 @_sync

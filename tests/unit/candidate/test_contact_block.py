@@ -100,19 +100,14 @@ def test_a_line_the_owner_marks_is_removed() -> None:
         ("ул. Абая, 150\n050000, г. Алматы\n8 701 123 45 67", "ул. Абая, 150", "050000", "8 701 123 45 67"),
     ],
 )
-def test_the_profile_keeps_what_was_withheld(block: str, street: str, code: str, phone: str) -> None:
+def test_what_was_withheld_is_masked_later(block: str, street: str, code: str, phone: str) -> None:
     held = _held(f"Zephyrine Quillfeather\n{block}\nzq@example.test\n\nExperience\n{_ROLE}")
-    local = held.local
-    assert (local.street, local.postal_code, local.phone_number, local.email) == (
-        street, code, phone, "zq@example.test"
-    )
+    known = held.identifiers
+    assert (known.streets[0], known.postal_codes[0], known.phones[0].strip(), known.emails) == (
+        street, code, phone, ("zq@example.test",)
+    )  # fmt: skip
     assert phone in held.identifiers.phones
     assert phone not in mask(f"Call {phone} today", held.identifiers)[0]
-
-
-def test_a_country_after_a_comma_is_read_from_the_withheld_address() -> None:
-    held = _held(f"Zephyrine Quillfeather\nHauptstraße 5, 10115 Berlin, Germany\n\nExperience\n{_ROLE}")
-    assert held.local.country == "Germany" and "Berlin" not in held.text
 
 
 @pytest.mark.parametrize("phone", ["020 7946 0958", "06 12 34 56 78", "030 1234567", "8 701 123 45 67"])
@@ -210,11 +205,10 @@ def test_portuguese_and_spanish_sections_are_work() -> None:
         assert kept in held.text
 
 
-def test_a_brazilian_postcode_is_not_the_phone_and_a_street_is_not_the_city() -> None:
+def test_a_brazilian_postcode_is_not_the_phone() -> None:
     held = _held("Zephyrine Quillfeather\nRua das Acácias 10, 01310-000\n+55 11 91234-5678\n\nExperience\n" + _ROLE)
-    assert held.local.postal_code == "01310-000"
-    assert held.local.phone_number and "91234" in held.local.phone_number
-    assert held.local.city is None
+    assert held.identifiers.postal_codes[0] == "01310-000"
+    assert "91234" in held.identifiers.phones[0]
 
 
 def test_a_released_line_is_sent_with_identifiers_still_masked() -> None:

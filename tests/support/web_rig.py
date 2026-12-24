@@ -178,6 +178,11 @@ class Page:
         assert status == 200, reply
         return dict(json.loads(reply))
 
+    def load(self, text: str = RESUME, name: str = "Alex Example") -> dict[str, Any]:
+        """Upload a résumé and say whose it is, unless the page already knows."""
+        now = self.post("/api/resume", resume_pdf(text))
+        return self.post("/api/name", {"name": name}) if now["step"] == "name" else now
+
     def details(self) -> dict[str, Any]:
         return dict(json.loads(self.request("GET", "/api/details")[2]))
 
@@ -232,12 +237,13 @@ def serving(monkeypatch: pytest.MonkeyPatch, search: Any, model: Any = None) -> 
 def began(page: Page, **search: str) -> Mapping[str, Any]:
     """The whole set-up: key, résumé, the one screen, the one button."""
     page.post("/api/key", {"key": KEY})
-    page.post("/api/resume", resume_pdf())
+    page.load()
     return page.post("/api/begin", page.form() | search)
 
 
 def read_resume(
-    settings: AppSettings, data: bytes, *, port: Any = None, name: str | None = None, private: list[str] | None = None
+    settings: AppSettings, data: bytes, *, port: Any = None, name: str = "Alex Example",
+    private: list[str] | None = None,
 ) -> Candidate:
     """Read a résumé as the page does; ``private`` is None while nobody has checked the lines."""
     service = bootstrap.build_intake_container(settings, llm_port=port or SyntheticExtract()).service

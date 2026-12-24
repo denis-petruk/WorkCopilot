@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import re
 from collections.abc import Awaitable
@@ -10,7 +9,6 @@ from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import parse_qs, urlsplit
 
-import pycountry
 from patchright.async_api import Error as BrowserError
 from patchright.async_api import Locator, Page, Response
 from patchright.async_api import TimeoutError as BrowserTimeoutError
@@ -88,8 +86,6 @@ _SNAPSHOT = """() => {
     markers: [...document.querySelectorAll('[id],[class]')].filter(shown)
       .flatMap(e => [e.id, ...e.classList]).filter(t => /captcha|challenge|turnstile|cf-/i.test(t)),
     frames: [...document.querySelectorAll('iframe')].filter(shown).map(f => f.src),
-    final: [...document.querySelectorAll('button,input[type=submit],[role=button]')].filter(shown)
-      .some(b => /\\bsubmit\\b/i.test(named(b) || b.getAttribute('aria-label') || b.innerText || b.value)),
     auth: [...document.querySelectorAll('input[type=password],input[autocomplete=one-time-code]')].some(shown),
     url: location.href,
   };
@@ -99,7 +95,6 @@ _SELECT_TIMEOUT_MS = 3000
 _PLACE_TIMEOUT_MS = 6000  # a geocoder answers slower than a fixed list
 _DONE = re.compile(r"thank you|application (was |has been )?(received|submitted|sent)", re.IGNORECASE)
 _DONE_URL = re.compile(r"confirm|thank", re.IGNORECASE)
-_CONFIRM_TIMEOUT_S = 15.0
 
 T = TypeVar("T")
 
@@ -108,33 +103,10 @@ def _norm(text: str) -> str:
     return " ".join(text.casefold().split())
 
 
-def _place_names(parts: list[str]) -> list[set[str]]:
-    """For each of "region, country" after the city, the ways a suggestion may write it."""
-    try:
-        country = pycountry.countries.lookup(parts[-1])
-    except LookupError:
-        return [{part} for part in parts]
-    wanted = [{_norm(getattr(country, key)) for key in ("name", "common_name") if hasattr(country, key)}]
-    regions = [r for r in pycountry.subdivisions if r.country_code == country.alpha_2]
-    for part in parts[:-1]:
-        forms = {part}
-        for region in regions:
-            found = {_norm(region.name), _norm(region.code.split("-")[-1])}
-            if part in found:
-                forms |= found
-        wanted.append(forms)
-    return wanted
-
-
 def _same_place(wanted: str, offered: list[str]) -> int | None:
-    """The one suggestion for this city whose region and country both match; none or several leaves it open."""
-    city, *rest = [_norm(part) for part in wanted.split(",")]
-    needed = _place_names(rest)
-    hits = []
-    for index, text in enumerate(offered):
-        first, *others = [_norm(part) for part in text.split(",")]
-        if first == city and all(forms & set(others) for forms in needed):
-            hits.append(index)
+    """The one suggestion for this city in this country; none or several leaves it open."""
+    city, *_, country = [_norm(part) for part in wanted.split(",")]
+    hits = [i for i, text in enumerate(offered) if text.startswith(f"{city},") and text.endswith(country)]
     return hits[0] if len(hits) == 1 else None
 
 
@@ -146,15 +118,9 @@ def _unique_option(wanted: str, offered: list[str]) -> int | None:
     return prefix[0] if len(prefix) == 1 else None
 
 
-def _shows_choice(shown: str, chosen: str, options: list[str]) -> bool:
-    """The display is the chosen label, or a letter-free part of it ("+1" for "Canada +1").
-
-    A wordy part ("No" of "No never") proves nothing: ``options`` may be the list as filtered by typing.
-    """
-    if shown == chosen:
-        return True
-    compact = bool(shown) and not any(ch.isalpha() for ch in shown)
-    return compact and f" {shown} " in f" {chosen} " and shown not in options
+def _shows_choice(shown: str, chosen: str) -> bool:
+    """The display is the chosen label, or a letter-free part of it ("+1" for "Canada +1")."""
+    return shown == chosen or (bool(re.fullmatch(r"[^a-z]+", shown)) and f" {shown} " in f" {chosen} ")
 
 
 def _greenhouse_destination(url: str) -> tuple[str, str] | None:
@@ -257,7 +223,7 @@ class ChromePage:
             fields.append(FormField(**{**row, "options": tuple(row["options"])}))
         return PageSnapshot(
             fields=tuple(fields), frames=frames, markers=markers,
-            final=raw["final"], auth=raw["auth"], url=raw["url"],
+            auth=raw["auth"], url=raw["url"],
         )  # fmt: skip
 
     async def _options(self, field_id: str) -> tuple[str, ...]:
@@ -322,14 +288,14 @@ class ChromePage:
         if hit is None and "," in value:  # a place box: it suggests for the city name only
             texts = await self._type_and_read(target, field_id, value.split(",")[0].strip(), _PLACE_TIMEOUT_MS)
             normed = [_norm(text) for text in texts]
-            hit = _same_place(value, texts)
+            hit = _same_place(value, normed)
         if hit is None:
             return "option_not_found"
         options = await self._listbox(target, field_id)
         self._check_destination("fill")
         await _guard(options.nth(hit).click(timeout=_SELECT_TIMEOUT_MS), "fill", field_id)
         shown = await _guard(target.evaluate(_SHOWN), "fill", field_id)
-        if not _shows_choice(_norm(shown), normed[hit], normed):
+        if not _shows_choice(_norm(shown), normed[hit]):
             return "option_not_selected"
         self._picked[field_id] = (value, shown)
         return None
@@ -379,20 +345,9 @@ class ChromePage:
         return frozenset(_norm(line) for line in body.splitlines() if _DONE.search(line))
 
     async def submitted(self) -> bool:
-        """A confirmation URL or confirmation text that was not there before the click."""
-        deadline = asyncio.get_running_loop().time() + _CONFIRM_TIMEOUT_S
-        while True:
-            try:
-                lines = await self._done_lines()  # a closed page is an error, not "no"
-            except PageError as exc:
-                if exc.code != "browser_timeout":
-                    raise
-                lines = frozenset()
-            if self._before_submit is None:
-                return False
-            url, seen = self._before_submit
-            if (self.page.url != url and _DONE_URL.search(urlsplit(self.page.url).path)) or lines - seen:
-                return True
-            if asyncio.get_running_loop().time() >= deadline:
-                return False
-            await asyncio.sleep(min(0.2, _CONFIRM_TIMEOUT_S))
+        """Whether a confirmation shows that was not there before the click. A closed page is an error, not "no"."""
+        if self._before_submit is None:
+            return False
+        url, seen = self._before_submit
+        new = await self._done_lines() - seen
+        return bool(new) or (self.page.url != url and _DONE_URL.search(urlsplit(self.page.url).path) is not None)

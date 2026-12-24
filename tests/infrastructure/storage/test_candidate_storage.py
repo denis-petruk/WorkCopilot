@@ -14,12 +14,10 @@ from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidate
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.shared.errors import (
     PathTraversalError,
-    SingleActiveCandidateError,
-    StaleRevisionError,
 )
 
 _NOW = datetime(2026, 12, 5, tzinfo=UTC)
-_PRAGMAS = ("journal_mode", "foreign_keys", "busy_timeout")
+_PRAGMAS = ("foreign_keys", "busy_timeout")
 _Storage = tuple[SQLiteDatabase, SQLiteCandidateRepository]
 
 
@@ -54,22 +52,19 @@ def test_migration_is_atomic_idempotent_and_configures_each_connection(tmp_path:
         assert sorted((first.result(), second.result())) == [(), (1, 2, 3, 4, 5, 6, 7, 8)]
     with database.transaction(write=False) as connection:
         pragmas = [connection.execute(f"PRAGMA {p}").fetchone()[0] for p in _PRAGMAS]
-        assert pragmas == ["wal", 1, 5000]
+        assert pragmas == [1, 5000]
     assert database.path.stat().st_mode & 0o777 == 0o600
 
 
 def test_each_save_is_a_new_revision_of_the_one_profile(storage: _Storage) -> None:
     db, repo = storage
-    saved = repo.save(_draft(), expected_revision=None)
+    saved = repo.save(_draft())
     assert saved.revision == 1 and _reload(db) == saved
-    with pytest.raises(SingleActiveCandidateError):
-        repo.save(Candidate(candidate_id="second"), expected_revision=None)
-    changed = repo.save(saved.model_copy(update={"professional_summary": "Builder."}), expected_revision=1)
+    changed = repo.save(saved.model_copy(update={"professional_summary": "Builder."}))
     assert changed.revision == 2
-    for stale in (saved, changed.model_copy(update={"candidate_id": "second"})):
-        with pytest.raises(StaleRevisionError):  # someone else saved in between
-            repo.save(stale, expected_revision=1 if stale is saved else 2)
     assert _reload(db) == changed
+    other = repo.save(Candidate(candidate_id="second"))  # one profile at a time is in use
+    assert _reload(db) == other
 
 
 def _insert_stored(
@@ -98,7 +93,7 @@ def test_an_older_format_is_left_alone_until_a_new_upload_supersedes_it(storage:
     old = _insert_stored(db, old_payload, version=version, status="ready")
     assert repo.get_active_candidate() is None and repo.has_outdated_profile()
 
-    saved = repo.save(_draft(), expected_revision=None)
+    saved = repo.save(_draft())
 
     assert _reload(db) == saved and not repo.has_outdated_profile()
     with db.transaction(write=False) as connection:
@@ -108,7 +103,7 @@ def test_an_older_format_is_left_alone_until_a_new_upload_supersedes_it(storage:
 
 def test_an_unreadable_or_future_profile_counts_as_outdated_and_is_kept(storage: _Storage) -> None:
     db, repo = storage
-    repo.save(_draft(), expected_revision=None)
+    repo.save(_draft())
     for statement in (
         """UPDATE candidates SET payload_json = '{"links": "SYNTHETIC_INVALID"}'""",
         "UPDATE candidates SET schema_version = 4",

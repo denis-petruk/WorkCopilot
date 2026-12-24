@@ -14,7 +14,6 @@ from job_automation.candidate.domain.identity import (
     restore_links,
     withhold_identity,
 )
-from job_automation.candidate.domain.intake import RESUME_EXTRACTION_VERSION
 from job_automation.candidate.domain.models import SEND_REVIEW_VERSION, ApplicationProfile, Candidate, PersonalInfo
 from job_automation.candidate.domain.review import confirm_details, replace_resume
 from job_automation.candidate.ports import CandidateRepository, DocumentDecoderPort, ResumeExtractionPort
@@ -71,11 +70,11 @@ class CandidateIntakeService:
         *,
         raw_bytes: bytes,
         filename: str,
-        owner_name: str | None = None,
+        owner_name: str,
         private_lines: Sequence[str] | None = None,
         released_lines: Sequence[str] = (),
     ) -> Candidate:
-        """Before any model call, raises ``OwnerNameRequiredError`` when the name cannot be read with confidence
+        """Before any model call, raises ``OwnerNameRequiredError`` when the résumé does not hold the typed name
         and ``SendReviewRequiredError`` until ``private_lines`` says the owner has checked what will be sent
         (empty when nothing more is personal). ``released_lines`` are withheld lines the owner lets go.
         The file itself is never stored."""
@@ -83,38 +82,23 @@ class CandidateIntakeService:
         if len(text) > _MAX_CHARS:
             raise LLMContextOverflow("resume:character_limit")
         stored = self.active_candidate()
-        words = owner_words(text, owner_name=owner_name)
-        named = dict(name_fields(words))  # never from the model
+        words = owner_words(text, owner_name)
         known = stored.private_line_hashes if stored else frozenset()
         held, marked = _hold_back(text, words, known, private_lines or (), released_lines)
         if private_lines is None:
             shown = tuple(line for line in held.text.splitlines() if line.strip())
             raise SendReviewRequiredError(shown, held.withheld, held.releasable)
-        reading = {
-            "reviewed_resume_sha256": hashlib.sha256(held.approved.encode("utf-8")).hexdigest(),
-            "extraction_version": RESUME_EXTRACTION_VERSION, "private_line_hashes": marked,
-            "send_review_version": SEND_REVIEW_VERSION,
-        }  # fmt: skip
-        if stored and all(getattr(stored, key) == value for key, value in reading.items()) and all(
-            getattr(stored.personal_info, key) == value for key, value in named.items()
-        ):
-            return stored  # the same lines read again would change nothing
         with known_identifiers(held.identifiers):  # only the held-back text is sent
             extracted = restore_links(await self._extractor.extract(held.text), held)
         linked = "\n".join((held.approved, *held.links))  # the header links code itself read and added back
-        read = map_extracted_resume(checked_extraction(extracted, source_text=linked), held.local)
-        profile = replace_resume(stored, read)
-        info = profile.personal_info.model_copy(update=named)
-        return self._repository.save(
-            profile.model_copy(update={"personal_info": info, **reading}),
-            expected_revision=stored.revision if stored else None,
-        )
+        read = map_extracted_resume(checked_extraction(extracted, source_text=linked))
+        return self._repository.save(replace_resume(stored, read, name_fields(words)).model_copy(
+            update={"private_line_hashes": marked, "send_review_version": SEND_REVIEW_VERSION}
+        ))
 
     def confirm(self, info: PersonalInfo, profile: ApplicationProfile) -> Candidate:
         """Store what the owner typed and answered; from then on the profile may be used."""
         stored = self.active_candidate()
         if stored is None:
             raise CandidateNotReadyError("candidate:not_found")
-        return self._repository.save(
-            confirm_details(stored, info, profile, self._clock()), expected_revision=stored.revision
-        )
+        return self._repository.save(confirm_details(stored, info, profile, self._clock()))

@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from job_automation.forms.application.service import CAPTCHA
-from job_automation.infrastructure.locking.local_lock import AdvisoryLock
+from job_automation.infrastructure.locking.local_lock import exclusive
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
 from tests.support.run_rig import SENT, run_rig
 from tests.support.scripted_wire import reply
@@ -171,10 +171,9 @@ def test_postings_that_always_fail_end_the_search(monkeypatch: pytest.MonkeyPatc
 
 def test_only_one_search_runs_at_a_time(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     rig = run_rig(monkeypatch, tmp_path)
-    lease = AdvisoryLock(rig.settings.app_data_root / "run.lock").try_acquire()
-    assert lease is not None
-    ending = rig.run()
-    lease.release()
+    with exclusive(rig.settings.app_data_root / "run.lock") as ours:
+        assert ours
+        ending = rig.run()
     assert not ending.ok and "already running" in ending.text and rig.wire.requests == []
     assert rig.run().ok  # the lock went with it
 

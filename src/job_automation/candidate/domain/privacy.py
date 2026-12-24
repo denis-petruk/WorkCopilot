@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
-from typing import cast, overload
+from typing import Any
 from urllib.parse import unquote, unquote_plus
 
 import pycountry
@@ -207,16 +206,15 @@ def _fully_decoded(value: str, decode: Callable[[str], str] = unquote_plus) -> s
     return value
 
 
-def _scrub_url_identifiers(text: str) -> tuple[str, bool]:
+def _scrub_url_identifiers(text: str) -> str:
     """Remove URLs that carry a private label, a contact or a long number, also when it is encoded."""
-    changed = False
     for start, end in reversed(url_spans(text)):
         url = text[start:end]
         decoded = _fully_decoded(url, unquote)
         host = _fully_decoded(re.split("[/?#]", url.partition("://")[2] or url, maxsplit=1)[0])
         if _URL_LONG_NUMERIC.search(host) or any(map(_url_view_is_sensitive, (decoded, unquote_plus(decoded)))):
-            text, changed = text[:start] + PLACEHOLDER_HARD_PII + text[end:], True
-    return text, changed
+            text = text[:start] + PLACEHOLDER_HARD_PII + text[end:]
+    return text
 
 
 def _decoded_label(label_text: str) -> str:
@@ -271,18 +269,16 @@ def _is_work(line: str, label_text: str) -> bool:
 
 def split_private_blocks(
     lines: Sequence[str], released: frozenset[str] = frozenset()
-) -> tuple[list[str], list[str], bool]:
-    """The lines to keep, with a placeholder for each block under a private label (up to the next heading); the lines
-    those blocks held; and whether a title-like line was among them. ``released`` are lines the owner lets go."""
+) -> tuple[list[str], list[str]]:
+    """The lines to keep, with a placeholder for each block under a private label (up to the next heading), and the
+    lines those blocks held. ``released`` are lines the owner lets go."""
     kept: list[str] = []
     dropped: list[str] = []
     private = False
-    uncertain = False
     index = 0
     while index < len(lines):
         line = lines[index]
         stripped = line.strip()
-        heading = stripped.strip(" \t#*•-—–:|")
         label_text = stripped.lstrip(" \t#*•-—–:|")
         if resume_heading(line) is not None:
             private = False
@@ -306,27 +302,20 @@ def split_private_blocks(
             kept.append(line)
         else:
             dropped.append(line)
-            uncertain = uncertain or bool(heading)
         index += 1 + absorbed_lines
-    return kept, dropped, uncertain
+    return kept, dropped
 
 
-def redact_hard_pii(text: str) -> tuple[str, tuple[str, ...]]:
+def redact_hard_pii(text: str) -> str:
     text = text.replace("\x00", "")  # invisible, can split a number in two, and marks a set-aside number below
-    blocked, _, uncertain = split_private_blocks(text.splitlines(keepends=True))
-    value, url_redacted = _scrub_url_identifiers("".join(blocked))
+    value = _scrub_url_identifiers("".join(split_private_blocks(text.splitlines(keepends=True))[0]))
     for pattern in _HARD_PII_PATTERNS:
         value = pattern.sub(PLACEHOLDER_HARD_PII, value)
-    flags: list[str] = []
-    if value != text:
-        flags.append("hard_pii_redacted")
     urls = url_spans(value)  # those left hold no identifier
     loose = [m.span() for m in _UNCERTAIN_IDENTIFIER.finditer(value) if not any(a <= m.start() < b for a, b in urls)]
     for start, end in reversed(loose):
         value = value[:start] + PLACEHOLDER_HARD_PII + value[end:]
-    if loose or uncertain or url_redacted:
-        flags.append("uncertain_sensitive_content_redacted")
-    return value, tuple(flags)
+    return value
 
 
 def has_identifier_value(text: str) -> bool:
@@ -336,38 +325,12 @@ def has_identifier_value(text: str) -> bool:
     )
 
 
-@dataclass(frozen=True, slots=True, repr=False)
-class LocalPIIExtraction:
-    """The contact details code read from the résumé itself."""
-
-    email: str | None = None
-    phone_number: str | None = None
-    street: str | None = None
-    unit: str | None = None
-    city: str | None = None
-    region: str | None = None
-    postal_code: str | None = None
-    country: str | None = None
-
-
 def scrub_pii(text: str) -> str:
     """Hard identifiers, email addresses and phone numbers replaced by placeholders."""
-    return mask(redact_hard_pii(text)[0], Identifiers())[0]
+    return mask(redact_hard_pii(text), Identifiers())[0]
 
 
-@overload
-def sanitize_redacted_values(value: dict[str, object]) -> dict[str, object]: ...
-
-
-@overload
-def sanitize_redacted_values(value: str) -> str | None: ...
-
-
-@overload
-def sanitize_redacted_values(value: object) -> object: ...
-
-
-def sanitize_redacted_values(value: object) -> object:
+def sanitize_redacted_values(value: Any) -> Any:
     """Clean wire data recursively while retaining input nulls and empty collections."""
     if isinstance(value, str):
         clean = strip_placeholders(scrub_pii(value)).strip()
@@ -375,13 +338,13 @@ def sanitize_redacted_values(value: object) -> object:
     if isinstance(value, list):
         return [
             cleaned
-            for item in cast(list[object], value)
+            for item in value
             if (cleaned := sanitize_redacted_values(item)) is not None or item is None
         ]
     if isinstance(value, dict):
         return {
             key: cleaned
-            for key, item in cast(dict[str, object], value).items()
+            for key, item in value.items()
             if (cleaned := sanitize_redacted_values(item)) is not None or item is None
         }
     return value

@@ -16,7 +16,7 @@ from typing import Any, Final
 import pycountry
 
 from job_automation.candidate.application.service import CandidateIntakeService
-from job_automation.candidate.domain.contacts import read_contacts
+from job_automation.candidate.domain.contact_block import private_values
 from job_automation.candidate.domain.identity import name_fields
 from job_automation.candidate.domain.models import (
     ApplicationProfile,
@@ -143,13 +143,16 @@ def country_code(typed: str) -> str:
         raise NotAllowed("Which country is that? Write it out, like Canada.") from None
 
 
+def _full_name(info: PersonalInfo) -> str:
+    return " ".join(filter(None, (info.first_name, info.middle_name, info.last_name)))
+
+
 def _contacts(info: PersonalInfo) -> list[dict[str, str]]:
-    name = " ".join(filter(None, (info.first_name, info.middle_name, info.last_name)))
-    values = {**(info.location or Location()).model_dump(), **info.model_dump(), "name": name}
+    values = {**(info.location or Location()).model_dump(), **info.model_dump(), "name": _full_name(info)}
     return [{"key": key, "label": label, "value": str(values.get(key) or "")} for key, label in _FIELDS]
 
 
-def _personal_info(typed: dict[str, Any], old: PersonalInfo) -> PersonalInfo:
+def _personal_info(typed: dict[str, Any]) -> PersonalInfo:
     """The contacts as the owner left them on the page."""
     given = {key: " ".join(str(typed.get(key, "")).split())[:200] or None for key, _ in _FIELDS}
     words = tuple((given.pop("name") or "").split())
@@ -159,8 +162,8 @@ def _personal_info(typed: dict[str, Any], old: PersonalInfo) -> PersonalInfo:
     place["country"] = pycountry.countries.get(alpha_2=country_code(place["country"] or "")).name
     try:
         return PersonalInfo.model_validate({
-            **old.model_dump(include={"preferred_name"}), **name_fields(words),
-            "email": given["email"], "phone_number": given["phone_number"], "location": Location(**place),
+            **name_fields(words), "email": given["email"], "phone_number": given["phone_number"],
+            "location": Location(**place),
         })  # fmt: skip
     except (CandidateInvariantError, ValueError):
         raise NotAllowed("Take another look at your email and phone.") from None
@@ -221,27 +224,18 @@ class Owner:
         if not data.startswith(b"%PDF-"):
             raise NotAllowed("Pick a PDF file.")
         try:
-            found = read_contacts(resume_decoder(AppSettings()).decode(data, filename="resume.pdf"))
+            resume_decoder(AppSettings()).decode(data, filename="resume.pdf")
         except (DomainError, ValueError) as exc:
             raise NotAllowed(f"Couldn’t read that résumé. {plain_error(exc)}") from None
-        draft = Draft(data, "", self._with_saved(found.info))
-        if found.name_certain:
-            parts = (found.info.first_name, found.info.middle_name, found.info.last_name)
-            draft = self._named(draft, " ".join(filter(None, parts)))
-        self.draft = draft  # only now: the page polls meanwhile and must not see a question that is about to go
-
-    def _with_saved(self, info: PersonalInfo) -> PersonalInfo:
-        """The contacts the new résumé leaves out stay as the owner last saved them."""
-        if self.candidate is None:
-            return info
-        old = self.candidate.personal_info
-        place = (old.location or Location()).model_dump()
-        place |= (info.location or Location()).model_dump(exclude_none=True)
-        known = info.model_dump(exclude_none=True, exclude={"location"})
-        return old.model_copy(update={**known, "location": Location(**place)})
+        old = self.candidate.personal_info if self.candidate else PersonalInfo()
+        draft = Draft(data, "", old)
+        try:  # the name of the last résumé, when this one has it too
+            self.draft = self._named(draft, _full_name(old))
+        except NotAllowed:
+            self.draft = draft
 
     def name(self, typed: str) -> None:
-        """The name to take out of the résumé: read from it with certainty, or typed by the owner."""
+        """The name to take out of the résumé, as the owner typed it."""
         if self.draft is None:
             raise NotAllowed("Upload your résumé first.")
         self.draft = self._named(self.draft, typed)
@@ -252,17 +246,21 @@ class Owner:
         try:
             asyncio.run(self._ingest(draft.data, name))
         except SendReviewRequiredError as review:  # always, because nobody has checked the lines yet
-            info = draft.info.model_copy(update=dict(name_fields(tuple(name.split()))))
+            found, old = private_values(review.withheld), draft.info
+            info = old.model_copy(update={
+                **name_fields(tuple(name.split())),
+                "email": next(iter(found.emails), old.email),
+                "phone_number": next(iter(found.phones), old.phone_number),
+            })  # fmt: skip
             return Draft(draft.data, name, info, review.sent, review.withheld, review.releasable)
         except OwnerNameRequiredError:
-            if name:
-                raise NotAllowed("That name isn’t in your résumé. Write it the way it’s spelled there.") from None
+            raise NotAllowed("That name isn’t in your résumé. Write it the way it’s spelled there.") from None
         return draft
 
     @staticmethod
     async def _ingest(data: bytes, name: str, ticked: Ticked | None = None) -> Candidate:
         return await _service().ingest_and_extract_resume(
-            raw_bytes=data, filename="resume.pdf", owner_name=name or None,
+            raw_bytes=data, filename="resume.pdf", owner_name=name,
             private_lines=ticked.private if ticked else None, released_lines=ticked.released if ticked else (),
         )
 
@@ -298,7 +296,7 @@ class Owner:
     def confirmed(self, form: dict[str, Any]) -> tuple[PersonalInfo, list[WorkAuthorization]]:
         """The typed details, or ``NotAllowed``: checked before anything starts."""
         old = self.candidate
-        info = _personal_info(form["contacts"], old.personal_info if old else PersonalInfo())
+        info = _personal_info(form["contacts"])
         before = confirmed_authorizations(old.application_profile) if old else []
         work = _authorizations(form["work"], before)
         codes = {entry.country_code for entry in work}

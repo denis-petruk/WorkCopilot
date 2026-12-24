@@ -5,22 +5,13 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
-from typing import NoReturn
 
 from job_automation.entrypoints import web
 from job_automation.entrypoints.config import AppSettings, ConfigurationError
 
 
-class _PrivateInputParser(argparse.ArgumentParser):
-    """Reports argument errors by code only: argparse would echo rejected (possibly private) values."""
-
-    def error(self, message: str) -> NoReturn:
-        self.print_usage(sys.stderr)
-        self.exit(2, "invalid_arguments\n")
-
-
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = _PrivateInputParser(
+    parser = argparse.ArgumentParser(
         prog="python -m job_automation", description="WorkCopilot: use it from a page in your browser.",
         allow_abbrev=False,
     )  # fmt: skip

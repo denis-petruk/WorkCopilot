@@ -3,20 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
 from job_automation.infrastructure.search import greenhouse
-from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
-from job_automation.infrastructure.storage.board_catalog import active_boards
-from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
+from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter, shipped_boards
 from job_automation.jobs.domain.models import ProviderPosting
 from job_automation.jobs.domain.search_plan import plan_from_titles
 from job_automation.jobs.ports import SearchQuery
-from tests.unit.jobs.builders import database, no_sleep
+from tests.unit.jobs.builders import no_sleep
 
 
 def _job(number: int, location: str = "Remote - Canada", **changes: object) -> dict[str, object]:
@@ -33,6 +30,7 @@ def _job(number: int, location: str = "Remote - Canada", **changes: object) -> d
 
 def _adapter(handler: Any, **options: Any) -> GreenhouseAdapter:
     options.setdefault("sleep", no_sleep)
+    options.setdefault("boards", ["example"])
     return GreenhouseAdapter(transport=httpx.MockTransport(handler), **options)
 
 
@@ -45,7 +43,6 @@ def _query(**changes: object) -> SearchQuery:
     return SearchQuery.model_validate({
         "plan": plan_from_titles([title, "Software Developer"] if title == "Software Engineer" else [title]),
         "country_code": "CA",
-        "greenhouse_board": "example",
         **changes,
     })
 
@@ -106,18 +103,13 @@ def test_multiple_boards_interleave_and_keep_healthy_results_when_one_is_down() 
             return httpx.Response(503)
         return httpx.Response(200, json={"jobs": [_listed(n, token, title="Software Developer") for n in (1, 2)]})
 
-    result = _search(_adapter(board, page_size=2), greenhouse_board="example,offline,other,other")
+    result = _search(_adapter(board, page_size=2, boards=["example", "offline", "other", "other"]))
     assert sorted(requests) == ["example", "offline", "offline", "other"]
     assert [p.source_id for p in result] == ["example:1", "other:1"]
 
 
 def _listed(number: int, board: str, title: str = "Senior Software Engineer") -> dict[str, object]:
     return _job(number, absolute_url=f"https://job-boards.greenhouse.io/{board}/jobs/{number}", title=title)
-
-
-def _catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slugs: tuple[str, ...]) -> SQLiteDatabase:
-    monkeypatch.setattr(greenhouse, "shipped_boards", lambda: slugs)  # synthetic seed, not the shipped list
-    return database(tmp_path)
 
 
 class _Boards:
@@ -140,9 +132,7 @@ class _Boards:
         return httpx.Response(200, json={"jobs": rows if index % 25 == 0 else []})
 
 
-def test_catalog_lists_each_board_once_without_content_and_at_most_concurrency_at_a_time(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_catalog_lists_each_board_once_without_content_and_at_most_concurrency_at_a_time() -> None:
     boards = _Boards()
     open_now, peak = 0, 0
 
@@ -155,16 +145,15 @@ def test_catalog_lists_each_board_once_without_content_and_at_most_concurrency_a
         open_now -= 1
         return boards(request)
 
-    catalog = _catalog(tmp_path, monkeypatch, boards.slugs)
-    adapter = _adapter(handle, database=catalog, page_size=50)
-    result = _search(adapter, greenhouse_board="*")
+    adapter = _adapter(handle, boards=boards.slugs, page_size=50)
+    result = _search(adapter)
     assert len(boards.listings) == 300 and len(set(boards.listings)) == 300 and peak == 8
     assert not any("content" in url or "?" in url for url in boards.listings)
     assert boards.details == [] and len(result) == 12
     text = asyncio.run(adapter.describe(result[0]))
     assert "Build tools." in text and not any(s in text for s in ("<p>", "ignored", "hr@example.com"))
     assert boards.details == ["https://boards-api.greenhouse.io/v1/boards/board000/jobs/1"]
-    assert {p.title for p in _search(adapter, greenhouse_board="*", title="Designer")} == {"Designer"}
+    assert {p.title for p in _search(adapter, title="Designer")} == {"Designer"}
     assert len(boards.listings) == 300  # a second search reuses the listings
 
 
@@ -179,7 +168,7 @@ def test_a_busy_server_is_asked_once_more_after_a_wait() -> None:
     assert sleeps == [2.0]
 
 
-def test_only_a_listing_404_disables_a_board(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_board_that_is_gone_is_empty_and_only_a_404_says_so() -> None:
     requests: list[str] = []
 
     def board(request: httpx.Request) -> httpx.Response:
@@ -191,27 +180,17 @@ def test_only_a_listing_404_disables_a_board(tmp_path: Path, monkeypatch: pytest
             return httpx.Response(404)
         return httpx.Response(200, json={"jobs": [_listed(n, "alive") for n in (401, 404, 503)]})
 
-    catalog = _catalog(tmp_path, monkeypatch, ("alive", "ghost"))
-    adapter = _adapter(board, database=catalog)
-    first = _search(adapter, greenhouse_board="*")
+    adapter = _adapter(board, boards=["alive", "ghost"])
+    first = _search(adapter)
     for posting, reason in zip(first, ("jd_not_found", "jd_not_found", "jd_unavailable"), strict=True):
         with pytest.raises(ValueError, match=f"^{reason}$"):
             asyncio.run(adapter.describe(posting))
-    assert active_boards(catalog, ()) == ("alive",)
-    requests.clear()
-    assert len(_search(_adapter(board, database=catalog), greenhouse_board="*")) == 3
-    assert requests == ["alive"]
+    assert _search(adapter, title="Astronaut") == () and requests == ["alive", "ghost"]
 
 
-@pytest.mark.parametrize("board", ["*,affirm", "first,second,third,fourth,fifth,sixth", "../x", "**", ""])
-def test_board_list_rules(board: str) -> None:
-    with pytest.raises(ValueError):
-        _query(greenhouse_board=board)
-
-
-def test_catalog_mode_fails_closed_without_a_database() -> None:
-    with pytest.raises(ValueError, match="jobs:board_catalog_unavailable"):
-        asyncio.run(GreenhouseAdapter().search(_query(greenhouse_board="*")))
+def test_the_shipped_boards_are_valid_names() -> None:
+    slugs = shipped_boards()
+    assert len(slugs) >= 230 and all(greenhouse.BOARD_SLUG.fullmatch(slug) for slug in slugs)
 
 
 @pytest.mark.parametrize("stored", ["../users:1", "example/x:1", "example:0", "example:1?x=2", "example:", "1"])

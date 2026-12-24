@@ -72,15 +72,12 @@ Software Developer, Example Corp (2021 - 2024)
 """
 
 
-def test_the_contact_header_is_not_sent_and_code_reads_the_address() -> None:
+def test_the_contact_header_is_not_sent_and_is_masked_later() -> None:
     held = withhold_identity(_HEADER)
     assert held.text.startswith("Summary\n")
     for private in ("Larkspur", "M6H", "1207", "Mireille"):
         assert private not in held.text
-    found = held.local
-    assert (found.street, found.unit, found.city, found.region, found.country) == (
-        "48 Larkspur Quay", "1207", "Toronto", "ON", "Canada",
-    )  # fmt: skip
+    assert "48 Larkspur Quay" in held.identifiers.streets and held.identifiers.postal_codes == ("M6H 9Z9",)
 
 
 def test_a_placeholder_returned_by_the_model_is_dropped_from_the_profile() -> None:

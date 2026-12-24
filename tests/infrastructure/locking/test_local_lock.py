@@ -1,4 +1,4 @@
-"""Offline verification of the advisory locks."""
+"""Offline verification of the run lock."""
 
 from __future__ import annotations
 
@@ -8,13 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from job_automation.infrastructure.locking.local_lock import AdvisoryLock
+from job_automation.infrastructure.locking.local_lock import exclusive
 from job_automation.shared.errors import PersistenceError
 
 _CHILD = (
     "import sys; from pathlib import Path\n"
-    "from job_automation.infrastructure.locking.local_lock import AdvisoryLock\n"
-    "print('free' if AdvisoryLock(Path(sys.argv[1])).try_acquire() else 'busy')\n"
+    "from job_automation.infrastructure.locking.local_lock import exclusive\n"
+    "with exclusive(Path(sys.argv[1])) as ours: print('free' if ours else 'busy')\n"
 )
 
 
@@ -28,12 +28,9 @@ def _child(lock_path: Path) -> str:
 
 def test_the_lock_is_exclusive_across_objects_and_processes(tmp_path: Path) -> None:
     path = tmp_path / "llm" / "inference.lock"
-    lease = AdvisoryLock(path).try_acquire()
-    assert lease is not None
-    assert AdvisoryLock(path).try_acquire() is None
-    assert _child(path) == "busy"
-    lease.release()
-    lease.release()
+    with exclusive(path) as ours, exclusive(path) as second:
+        assert ours and not second
+        assert _child(path) == "busy"
     assert _child(path) == "free"
 
 
@@ -45,5 +42,5 @@ def test_an_unsafe_lock_file_is_refused(tmp_path: Path, unsafe: str) -> None:
     else:
         path.touch()
         path.chmod(0o644)
-    with pytest.raises(PersistenceError, match="lock:unsafe_lock_file"):
-        AdvisoryLock(path).try_acquire()
+    with pytest.raises(PersistenceError, match="unsafe"), exclusive(path):
+        pass

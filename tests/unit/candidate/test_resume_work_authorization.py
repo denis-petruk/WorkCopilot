@@ -34,7 +34,6 @@ def _load(repo: MemoryRepo, text: str) -> Candidate:
 def test_loading_a_resume_records_no_answer_and_never_changes_one(override: dict[str, bool]) -> None:
     repo = MemoryRepo()
     saved = _load(repo, _RESUME)
-    assert saved.personal_info.location is not None and saved.personal_info.location.country == "Canada"
     assert saved.application_profile.work_authorizations == []
 
     answers = ApplicationProfile(work_authorizations=[_auth("human_confirmed", **override)])
@@ -49,4 +48,4 @@ def test_a_suggestion_an_older_version_stored_is_used_by_nothing() -> None:
     field = FormField(id="f", label="Are you legally authorized to work in Canada?", kind="select",
                       options=("Yes", "No"), required=True)  # fmt: skip
     assert confirmed_authorizations(candidate.application_profile) == []
-    assert confirmed_answer(field, candidate, PostingContext("X", "CA", "Greenhouse")) is None
+    assert confirmed_answer(field, candidate, PostingContext("X", "CA")) is None

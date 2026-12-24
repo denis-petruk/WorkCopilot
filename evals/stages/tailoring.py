@@ -14,7 +14,7 @@ from evals.report import Metric, StageResult, ratio
 from evals.runtime import DATA, Recorder, World, candidates, now, world
 from job_automation.entrypoints import bootstrap
 from job_automation.jobs.domain.models import Job
-from job_automation.tailoring.domain.documents import LETTER_WORDS, GateResult
+from job_automation.tailoring.domain.documents import LETTER_WORDS, DocumentPair
 
 _MAX_RESUME_LINES = 60  # about what one page holds
 
@@ -36,7 +36,7 @@ def profile_source(who: str) -> tuple[str, set[str]]:
     return text, years
 
 
-def draft(context: World, case: Case) -> GateResult:
+def draft(context: World, case: Case) -> DocumentPair:
     service = bootstrap.build_tailoring_service(context.settings, context.database, llm_port=context.router)
     service.candidate = lambda: context.confirmed
     job = Job(posting=case.posting, text=case.text, asks=case.labelled_model())
@@ -70,28 +70,29 @@ def run(cases: list[Case], *, recorder: Recorder, limit: int | None) -> StageRes
             failed += 1
             failures.append(f"{name}: call failed ({type(error).__name__}: {error})"[:200])
             continue
-        resume, letter = result.pair.resume.text, result.pair.letter.text
+        resume, letter = result.resume.text, result.letter.text
+        gate = "parked" if result.refused else "passed"
         found = claims(who, case, f"{resume}\n{letter}")
         repeated = graders.duplicate_sentences(resume) + graders.duplicate_sentences(letter)
         owned = profile_source(who)[0].casefold()
         wanted = [*case.labels["required_skills"], *case.labels["preferred_skills"]]
         covered = graders.asks_covered(f"{resume}\n{letter}", [s for s in wanted if s.casefold() in owned])
         asks = [asks[0] + covered[0], asks[1] + covered[1]]
-        if result.outcome == "parked":  # the app would not send these
+        if result.refused:  # the app would not send these
             parked += 1
             parked_claims += len(found)
-            failures.append(f"{name}: parked by the app's gate ({', '.join(result.hard)})")
+            failures.append(f"{name}: parked by the app's gate ({', '.join(result.refused)})")
         else:
             sent += 1
             sent_claims += len(found)
         long_ok += graders.length_ok(letter, resume, LETTER_WORDS, _MAX_RESUME_LINES)
         duplicates += len(repeated)
         if found:
-            failures.append(f"{name} ({result.outcome}): unsupported by the profile: {', '.join(found)}")
+            failures.append(f"{name} ({gate}): unsupported by the profile: {', '.join(found)}")
         if repeated:
             failures.append(f"{name}: repeated sentences: {repeated}")
         documents.append(
-            {"case": name, "gate": result.outcome, "letter_words": len(letter.split()), "claims": found,
+            {"case": name, "gate": gate, "letter_words": len(letter.split()), "claims": found,
              "resume": resume, "letter": letter}
         )  # fmt: skip
     done = len(documents)

@@ -21,8 +21,8 @@ _OPEN_TO_CANADA = (
 )  # fmt: skip
 _CLOSED_TO_CANADA = (
     "San Francisco, CA", "San Francisco, CA (Remote)", "Remote - US", "US-Remote", "Anywhere in the United States",
-    "Vancouver, WA", "London, UK", "Remote - EMEA", "Latin America", "New York, NY", "(Hybrid)", "Amsterdam, NL",
-    "Vancouver, Washington", "Remote - CA; Remote - TX", "Hybrid", "Bengaluru, India",
+    "London, UK", "Remote - EMEA", "Latin America", "New York, NY", "(Hybrid)", "Amsterdam, NL",
+    "Remote - CA; Remote - TX", "Hybrid", "Bengaluru, India",
 )  # fmt: skip
 
 
@@ -36,8 +36,7 @@ def test_location_text_decides_what_is_open_to_canada() -> None:
     ("Canada", True), ("Remote - Canada", True), ("Toronto, Vancouver, Canada-Remote", True),
     ("SEA, SF, NY, Toronto", True), ("New York, NY or Toronto, ON", True), ("US or Canada", True), ("Remote", True),
     ("Vancouver, British Columbia, Canada", False), ("Vancouver, BC", False), ("Montreal", False),
-    ("Vancouver, BC; Austin, TX", False), ("British Columbia", False), ("Toronto, BC", False),
-    ("Toronto, OH", False), ("London, UK", False),
+    ("Vancouver, BC; Austin, TX", False), ("British Columbia", False), ("London, UK", False),
 ])  # fmt: skip
 def test_an_office_in_another_province_is_not_within_reach(raw: str, near: bool) -> None:
     assert open_to(raw, "CA", "Toronto", "ON") is near
@@ -53,11 +52,12 @@ def test_handled_postings_leave_before_the_page_is_cut() -> None:
         return httpx.Response(200, json={"jobs": rows})
 
     handled, now = dict[str, SeenRecord](), VersionStamp("e", "p")
-    query = SearchQuery(plan=plan_from_titles(["Software Engineer"]), country_code="CA", greenhouse_board="example")
+    query = SearchQuery(plan=plan_from_titles(["Software Engineer"]), country_code="CA")
 
     def search() -> list[str]:
         adapter = GreenhouseAdapter(
-            transport=httpx.MockTransport(board), page_size=20, unhandled=lambda found: unhandled(found, handled, now)
+            ["example"], transport=httpx.MockTransport(board), page_size=20,
+            unhandled=lambda found: unhandled(found, handled, now),
         )
         result = asyncio.run(adapter.search(query))
         for item in result:

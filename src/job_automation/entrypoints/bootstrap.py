@@ -26,12 +26,11 @@ from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.infrastructure.llm.job_reader import JOB_MODEL_VERSION, JobReader
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
 from job_automation.infrastructure.llm.tailoring import LLMTailoringWriter
-from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter, Listings
+from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter, Listings, shipped_boards
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.outcome_repo import SQLiteOutcomeStore
 from job_automation.infrastructure.storage.sqlite import (
     SQLiteDatabase,
-    SQLiteJobModelCache,
     private_directory,
     write_private,
 )
@@ -39,7 +38,7 @@ from job_automation.infrastructure.tracing.trace_sink import JsonlTraceSink
 from job_automation.jobs.application.pipeline import GREENHOUSE_CANDIDATE_LIMIT, CandidateFacts, unhandled
 from job_automation.jobs.domain.models import Job
 from job_automation.jobs.domain.search_plan import SearchPlan
-from job_automation.jobs.ports import CATALOG_BOARDS, SearchQuery
+from job_automation.jobs.ports import SearchQuery
 from job_automation.orchestration.run_edges import VersionStamp
 from job_automation.orchestration.run_ports import Documents, Person, RunEvent, RunPorts
 from job_automation.shared.egress import EgressGuard, Identifiers, loading
@@ -48,7 +47,7 @@ from job_automation.shared.llm import LLMPort, ModelRole
 from job_automation.shared.llm_retry import RetryingLLMPort
 from job_automation.shared.llm_trace import TracingLLMPort
 from job_automation.tailoring.application.service import TailoringService
-from job_automation.tailoring.domain.documents import NO_PDF, DocumentPair
+from job_automation.tailoring.domain.documents import DocumentPair
 
 
 def app_database(settings: AppSettings) -> SQLiteDatabase:
@@ -135,22 +134,18 @@ def build_form_service(settings: AppSettings, *, llm_port: LLMPort | None = None
     ))
 
 
-def _printed(pair: DocumentPair, job: Job) -> dict[str, str | bytes]:
-    """The text of each document and its PDF."""
-    letter = render_letter_pdf(
-        pair.letter.text, pair.resume.text, company=job.posting.company, role=job.posting.title, today=date.today()
-    )
-    return {"resume.txt": pair.resume.text, "resume.pdf": render_resume_pdf(pair.resume.text),
-            "letter.txt": pair.letter.text, "letter.pdf": letter}
-
-
-def _unprintable(job: Job, pair: DocumentPair) -> str:
-    """Why the PDFs cannot be made: a second page, or a character their fonts lack. Empty when they can."""
+def printed(pair: DocumentPair, job: Job) -> Documents:
+    """The text of each document and its PDF, or why there is none: a second page, or a character the fonts lack."""
     try:
-        _printed(pair, job)
+        return Documents(pair, {
+            "resume.txt": pair.resume.text, "resume.pdf": render_resume_pdf(pair.resume.text),
+            "letter.txt": pair.letter.text, "letter.pdf": render_letter_pdf(
+                pair.letter.text, pair.resume.text, company=job.posting.company, role=job.posting.title,
+                today=date.today(),
+            ),
+        }, pair.refused)  # fmt: skip
     except ValueError as exc:
-        return "too_long" if str(exc).endswith("too_long") else "not_printable"
-    return ""
+        return Documents(pair, {}, ("too_long" if str(exc).endswith("too_long") else "not_printable",))
 
 
 def build_tailoring_service(
@@ -161,7 +156,6 @@ def build_tailoring_service(
     return TailoringService(
         port=LLMTailoringWriter(llm),
         candidate=SQLiteCandidateRepository(database).get_active_candidate,
-        unprintable=_unprintable,
     )  # fmt: skip
 
 
@@ -174,7 +168,6 @@ def candidate_facts(candidate: Candidate) -> CandidateFacts:
     return CandidateFacts(
         rights,
         cleared=any("clearance" in item.name.casefold() for item in candidate.credentials),
-        citizen=any(right.authorized and "citizen" in (right.authorization_type or "").casefold() for right in rights),
     )
 
 
@@ -219,13 +212,12 @@ def ready_candidate(database: SQLiteDatabase) -> Candidate:
 
 
 def build_job_reader(
-    settings: AppSettings, database: SQLiteDatabase, candidate: Candidate, *, llm_port: LLMPort | None = None
+    settings: AppSettings, candidate: Candidate, *, llm_port: LLMPort | None = None
 ) -> JobReader:
     return JobReader(
         model_port(settings, "MODEL_EXTRACT", given=llm_port, traced_as="job_search"),
-        "\n".join(facts_for_matching(candidate, utc_now().date())), SQLiteJobModelCache(database),
-        model_name=settings.effective_model_name("MODEL_EXTRACT"),
-    )  # fmt: skip
+        "\n".join(facts_for_matching(candidate, utc_now().date())),
+    )
 
 
 def open_run(
@@ -241,21 +233,20 @@ def open_run(
     home = active.personal_info.location
     city, region = near or ((home.city, home.region) if home and not location else (None, None))
     query = SearchQuery(
-        plan=plan, country_code=country.upper() or search_country(active), city=city, region=region,
-        greenhouse_board=settings.greenhouse_boards or CATALOG_BOARDS,
-    )  # fmt: skip
+        plan=plan, country_code=country.upper() or search_country(active), city=city, region=region
+    )
     outcomes = SQLiteOutcomeStore(database)
     adapter = GreenhouseAdapter(
+        settings.greenhouse_boards.split(",") if settings.greenhouse_boards else shipped_boards(),
         unhandled=lambda found: unhandled(found, outcomes.latest(), versions),
-        page_size=GREENHOUSE_CANDIDATE_LIMIT, database=database, listings=listings,
+        page_size=GREENHOUSE_CANDIDATE_LIMIT, listings=listings,
     )  # fmt: skip
     forms = build_form_service(settings)
     run_id = "run-" + utc_now().strftime("%Y%m%dT%H%M%S%fZ")
     tailoring = build_tailoring_service(settings, database)
 
     async def write(job: Job) -> Documents:
-        result = await tailoring.gated(job)
-        return Documents(result.pair, {} if NO_PDF & set(result.hard) else _printed(result.pair, job), result.hard)
+        return printed(await tailoring.gated(job), job)
 
     def save(key: str, name: str, data: str | bytes) -> Path:
         """Keeps the files of one job under ``output/<run id>``."""
@@ -283,7 +274,7 @@ def open_run(
         outcomes=outcomes,
         versions=versions,
         facts=candidate_facts(active),
-        read=build_job_reader(settings, database, active).read,
+        read=build_job_reader(settings, active).read,
         write=write,
         open_form=lambda url: open_chrome(settings, url),
         fill_form=fill,

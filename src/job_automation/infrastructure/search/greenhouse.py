@@ -1,4 +1,4 @@
-"""Read public Greenhouse boards: the shipped catalog or a short debug list. Query and candidate data stay local."""
+"""Read public Greenhouse boards: the shipped list or a few named ones. Query and candidate data stay local."""
 
 from __future__ import annotations
 
@@ -7,22 +7,17 @@ import html
 import json
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from importlib.resources import files
 from itertools import zip_longest
 
 import httpx
 
 from job_automation.infrastructure.search.description import sanitize_description
 from job_automation.infrastructure.search.location import open_to
-from job_automation.infrastructure.storage.board_catalog import (
-    BOARD_SLUG,
-    active_boards,
-    disable_board,
-    shipped_boards,
-)
-from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.jobs.domain.models import ProviderPosting
-from job_automation.jobs.ports import CATALOG_BOARDS, SearchQuery
+from job_automation.jobs.ports import SearchQuery
 
+BOARD_SLUG = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 _API = "https://boards-api.greenhouse.io/v1/boards"
 _MAX_BYTES = 32 * 1024 * 1024
 _TIMEOUT_S = 30.0
@@ -59,16 +54,22 @@ def _posting(row: Mapping[str, object], query: SearchQuery, board: str) -> Provi
         return None
 
 
+def shipped_boards() -> tuple[str, ...]:
+    """The board names that come with the app, in file order; ``#`` and blank lines are skipped."""
+    text = files(__package__).joinpath("greenhouse_boards.txt").read_text("utf-8")
+    return tuple(dict.fromkeys(line for line in map(str.strip, text.splitlines()) if BOARD_SLUG.fullmatch(line)))
+
+
 class GreenhouseAdapter:
     """List each board once per search; interleave filtered postings so no board monopolizes ranking."""
 
     def __init__(
-        self, *, page_size: int = 10, transport: httpx.AsyncBaseTransport | None = None,
-        database: SQLiteDatabase | None = None, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        self, boards: Sequence[str], *, page_size: int = 10, transport: httpx.AsyncBaseTransport | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         unhandled: Callable[[Sequence[ProviderPosting]], Sequence[ProviderPosting]] | None = None,
         listings: Listings | None = None,
     ) -> None:
-        self.page_size, self.transport, self.database = page_size, transport, database
+        self.boards, self.page_size, self.transport = tuple(dict.fromkeys(boards)), page_size, transport
         self.sleep, self.unhandled = sleep, unhandled
         # shared by the rounds of one search: reading every board again each round got "too many requests"
         self._listings: Listings = {} if listings is None else listings
@@ -97,24 +98,17 @@ class GreenhouseAdapter:
             try:
                 payload = await self._get(client, f"{_API}/{board}/jobs")
             except httpx.HTTPStatusError as exc:
-                if exc.response.status_code == 404 and self.database is not None:
-                    disable_board(self.database, board)
+                if exc.response.status_code == 404:  # the board is gone, which is no reason to try again
+                    self._listings[board] = []
                 return
             except _ERRORS:
                 return
         if isinstance(payload, dict) and isinstance(jobs := payload.get("jobs"), list):
             self._listings[board] = jobs
 
-    def _boards(self, value: str) -> Sequence[str]:
-        if value != CATALOG_BOARDS:
-            return tuple(dict.fromkeys(value.split(",")))
-        if self.database is None:
-            raise ValueError("jobs:board_catalog_unavailable")
-        return active_boards(self.database, shipped_boards())
-
     async def search(self, query: SearchQuery) -> tuple[ProviderPosting, ...]:
         """One page of unhandled postings; finding nothing because boards failed is an error."""
-        boards = self._boards(query.greenhouse_board)
+        boards = self.boards
         gate = asyncio.Semaphore(_AT_ONCE)  # per call: the graph may run each call on its own loop
         async with self._client() as client:
             await asyncio.gather(*(self._list(client, gate, board) for board in boards if board not in self._listings))

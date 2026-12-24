@@ -8,18 +8,17 @@ from dataclasses import dataclass, field
 
 from job_automation.candidate.domain.models import Candidate
 from job_automation.candidate.domain.privacy import redact_hard_pii
-from job_automation.forms.domain.fill import may_ask, question_text, still_empty, text_refused
+from job_automation.forms.domain.fill import is_legal_fact, may_ask, question_text, still_empty, text_refused
 from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge
-from job_automation.forms.domain.pay import is_pay_expectation, pay_amount, top_of_range
-from job_automation.forms.domain.profile_answers import PostingContext, match_option, page_answers, shown_to_owner
+from job_automation.forms.domain.pay import is_pay_expectation, pay_amount
+from job_automation.forms.domain.profile_answers import PostingContext, match_option, page_answers
 from job_automation.forms.ports import UNFILLABLE, FormOpenWriterPort, OpenResponseRequest, PageError, PagePort
 from job_automation.jobs.domain.models import Job
 from job_automation.shared.llm import LLMError
 from job_automation.tailoring.domain.documents import DocumentPair, without_contact_header
 
-FORM_VERSION = "form-v2"
 _MOUNT_ROUNDS = 3  # an answer can open another question, and that one another
-_POSTING_CHARS = 6_000
+_POSTING_CHARS = 20_000  # the pay range stands near the end
 _ABOUT_PLACE = re.compile(  # the model is told the home city only when a question is about one
     r"\b(?:offices?|hubs?|work ?sites?|locat(?:ed|ions?)|live|reside|based|relocat\w*|commut\w*|time ?zone|"
     r"countr(?:y|ies)|city|region|province|which state)\b|state/",
@@ -69,15 +68,6 @@ def _questions(fields: list[FormField]) -> list[FormField]:
     return list(asked.values())
 
 
-def _pay_hint(run: _Filling) -> str:
-    if run.posting.pay:
-        return f"ask for {run.posting.pay}, the top of the posted range"
-    place = run.candidate.personal_info.location
-    city, region = (place.city, place.region) if place else (None, None)
-    where = ", ".join(filter(None, (city, region, run.posting.country)))
-    return f"no range is posted; estimate the median yearly base pay for this role in {where or 'its country'}"
-
-
 @dataclass(eq=False, repr=False, kw_only=True)  # no repr: the callables close over personal data
 class FormService:
     open_writer: FormOpenWriterPort | None = None
@@ -91,8 +81,7 @@ class FormService:
         Raises FormUnusable or PageError when there is nothing to hand over.
         """
         text = without_contact_header(pair.resume.text)
-        country = job.posting.country
-        posting = PostingContext(job.posting.company, country, "Greenhouse", top_of_range(job.text, country))
+        posting = PostingContext(job.posting.company, job.posting.country)
         run = _Filling(page, job, candidate, posting, text, {"resume": resume, "letter": letter}, tell)
         snap = await page.snapshot()
         if snap.auth:  # the app holds no site accounts: a sign-in page is left untouched
@@ -118,7 +107,7 @@ class FormService:
             for item in new:
                 run.wanted[item.id] = answers[item.id]
                 await self._type(run, item, answers[item.id])
-                if (given := answers[item.id]) and item.id not in run.left and shown_to_owner(item.label):
+                if (given := answers[item.id]) and item.id not in run.left and is_legal_fact(item.label):
                     run.tell(question_text(item), _option(item) if item.group else given)
             snap = await run.page.snapshot()
         ticked = {f.group for f in snap.fields if f.group and f.value == "true"}
@@ -162,15 +151,15 @@ class FormService:
     ) -> None:
         """One request for everything code left empty; what the model does not know stays empty for the owner."""
         home = run.candidate.personal_info.location
-        asks_place = home is not None and any(_ABOUT_PLACE.search(q.label) for q in questions)
+        asks_place = home is not None and any(
+            _ABOUT_PLACE.search(q.label) or is_pay_expectation(q.label) for q in questions
+        )
         request = OpenResponseRequest(
             posting_title=run.job.posting.title,
             company=run.job.posting.company,
-            resume_context_redacted=redact_hard_pii(run.resume_text)[0],
+            resume_context_redacted=redact_hard_pii(run.resume_text),
             questions=tuple(questions),
             home=", ".join(filter(None, (home.city, home.region, home.country))) if home and asks_place else "",
-            pay=_pay_hint(run) if any(is_pay_expectation(q.label) for q in questions) else "",
-            source=run.posting.source,
             posting_text=run.job.text[:_POSTING_CHARS],
         )
         try:

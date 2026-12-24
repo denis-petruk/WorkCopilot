@@ -145,7 +145,7 @@ def _position(employer: Employment, position: Position) -> EvidencePosition:
 
 def _contact(candidate: Candidate) -> EvidenceHeader:
     info = candidate.personal_info
-    names = [p for p in (info.preferred_name or info.first_name, info.last_name) if p]
+    names = [p for p in (info.first_name, info.last_name) if p]
     if not names:
         raise TailoringError("tailoring:name_missing")
     if not all(plausible_person_name(p) for p in names):

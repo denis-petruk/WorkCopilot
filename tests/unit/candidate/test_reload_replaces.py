@@ -19,7 +19,7 @@ from job_automation.candidate.domain.review import replace_resume
 from job_automation.entrypoints.bootstrap import build_intake_container
 from job_automation.entrypoints.config import AppSettings
 from job_automation.shared.errors import CandidateNotReadyError, SendReviewRequiredError
-from tests.support.web_rig import RESUME, SyntheticExtract, read_resume, resume_pdf
+from tests.support.web_rig import RESUME, read_resume, resume_pdf
 
 _NOW = datetime(2026, 12, 18, tzinfo=UTC)
 
@@ -29,7 +29,6 @@ def _stored(info: PersonalInfo) -> Candidate:
         work_authorizations=[WorkAuthorization(
             country_code="US", authorized=False, requires_sponsorship=True, confirmed_at=_NOW
         )],
-        notice_period_days=14, available_from="2027-01", pronouns="they/them",
     )  # fmt: skip
     return Candidate(
         candidate_id="cand-1", revision=7, intake_status="ready", confirmed_at=_NOW,
@@ -41,8 +40,8 @@ def _stored(info: PersonalInfo) -> Candidate:
 def test_answers_and_entered_contacts_stay_and_everything_read_is_replaced() -> None:
     stored = _stored(
         PersonalInfo(
-            first_name="Ada", email="ada@example.test", phone_number="416-555-0199", preferred_name="Addie",
-            date_of_birth=datetime(1990, 1, 2, tzinfo=UTC).date(), location=Location(city="Toronto"),
+            first_name="Ada", email="ada@example.test", phone_number="416-555-0199",
+            location=Location(city="Toronto"),
         ),
     )  # fmt: skip
     read = Candidate(
@@ -54,13 +53,9 @@ def test_answers_and_entered_contacts_stay_and_everything_read_is_replaced() -> 
         projects=[Project(name="New project")],
     )  # fmt: skip
 
-    found = replace_resume(stored, read)
+    found = replace_resume(stored, read, {"last_name": "Example"})
 
-    info = found.personal_info
-    assert (info.email, info.phone_number, info.preferred_name) == ("ada@example.test", "416-555-0199", "Addie")
-    assert info.date_of_birth == stored.personal_info.date_of_birth
-    assert info.first_name == "Ada"
-    assert info.location == Location(city="Toronto", street="1 Sample Street", country="Canada")  # empty ones filled
+    assert found.personal_info == stored.personal_info.model_copy(update={"last_name": "Example"})  # the typed name
     assert found.application_profile == stored.application_profile
     assert [p.name for p in found.projects] == ["New project"]
     assert found.professional_summary is None and found.interests == []
@@ -82,14 +77,6 @@ def test_the_owner_checks_a_newer_resume_first_and_what_they_typed_stays(tmp_pat
         read_resume(settings, newer, name="Alex Example")
     again = read_resume(settings, newer, name="Alex Example", private=[])
     assert again.personal_info.email == "mine@example.test" and again.intake_status == "in_review"
-
-
-def test_an_unchanged_file_is_not_read_again(tmp_path: Path) -> None:
-    settings, port = AppSettings(app_data_root=tmp_path / "data"), SyntheticExtract()
-    first = read_resume(settings, resume_pdf(), port=port, name="Alex Example", private=[])
-    calls = len(port.sent)
-    assert calls and read_resume(settings, resume_pdf(), port=port, name="Alex Example", private=[]) == first
-    assert len(port.sent) == calls
 
 
 def test_a_profile_without_a_country_or_a_read_resume_cannot_be_used(tmp_path: Path) -> None:

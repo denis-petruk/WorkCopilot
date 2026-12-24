@@ -34,13 +34,13 @@ class MemoryRepo(CandidateRepository):
     def get_active_candidate(self) -> Candidate | None:
         return self.candidate
 
-    def save(self, candidate: Candidate, *, expected_revision: int | None) -> Candidate:
-        self.candidate = candidate.model_copy(update={"revision": (expected_revision or 0) + 1})
+    def save(self, candidate: Candidate) -> Candidate:
+        self.candidate = candidate.model_copy(update={"revision": candidate.revision + 1})
         return self.candidate
 
 
 def load_resume(
-    repo: MemoryRepo, text: str, payload: ExtractedResume, *, now: datetime, owner_name: str | None = None
+    repo: MemoryRepo, text: str, payload: ExtractedResume, *, now: datetime, owner_name: str = "Pat Doe"
 ) -> Candidate:
     """One import with nothing marked private; returns the saved profile."""
     service = CandidateIntakeService(

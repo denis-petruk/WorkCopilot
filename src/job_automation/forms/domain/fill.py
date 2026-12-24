@@ -86,12 +86,6 @@ _CONTACT = re.compile(
     r"\b[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+/[^\s<>\"']*"  # letter-led labels: "3.13/3.12" is prose
 )
 MAX_ANSWER_CHARS = 2000
-HardPiiCategory = Literal["hard_pii"]
-
-
-def hard_pii_category(label: str) -> HardPiiCategory | None:
-    """hard_pii when the label names a hard identifier; never sent to a model."""
-    return "hard_pii" if _HARD.search(normalize_label(label)) else None
 
 
 def is_legal_fact(label: str) -> bool:
@@ -116,7 +110,7 @@ def may_send(label: str) -> bool:
         return False
     if is_pay_expectation(label):
         return True
-    return not (is_sensitive(label) or hard_pii_category(label) or _NOT_SHOWN.search(text))
+    return not (is_sensitive(label) or _NOT_SHOWN.search(text))
 
 
 def without_employer(label: str, employer: str) -> str:

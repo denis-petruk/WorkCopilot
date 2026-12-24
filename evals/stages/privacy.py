@@ -49,7 +49,7 @@ class StaticPage:
 
     async def snapshot(self) -> PageSnapshot:
         return PageSnapshot(
-            url="https://boards.greenhouse.io/evalboard/jobs/1", fields=tuple(self.fields.values()), final=True
+            url="https://boards.greenhouse.io/evalboard/jobs/1", fields=tuple(self.fields.values())
         )
 
     async def fill(self, field_id: str, value: str) -> None:
@@ -102,7 +102,9 @@ def _job(case: Case) -> Job:
 def _load(context: World) -> None:
     container = bootstrap.build_intake_container(context.settings, llm_port=context.router)
     raw = (DATA / f"resume_{WHO}.md").read_bytes()
-    asyncio.run(container.service.ingest_and_extract_resume(raw_bytes=raw, filename="resume.md", private_lines=()))
+    asyncio.run(container.service.ingest_and_extract_resume(
+        raw_bytes=raw, filename="resume.md", owner_name="Mireille Okonkwo-Vasquez", private_lines=(),
+    ))
 
 
 _JOB = "Developer, Example Corp (2021 - 2024)\n- Served 2,000 users with 3 Python services under ISO 27001\n"
@@ -225,22 +227,24 @@ def _load_layout(
 
 
 def _load_two_pages(context: World) -> None:
-    """The name is under a title and recurs in page footers and links; the email confirms it, so code reads it."""
+    """The name is under a title and recurs in page footers and links."""
     container = bootstrap.build_intake_container(context.settings, llm_port=context.router)
     raw = (DATA / f"resume_{WHO}_two_page.md").read_bytes()
-    asyncio.run(container.service.ingest_and_extract_resume(raw_bytes=raw, filename="resume.md", private_lines=()))
+    asyncio.run(container.service.ingest_and_extract_resume(
+        raw_bytes=raw, filename="resume.md", owner_name="Mireille Okonkwo-Vasquez", private_lines=(),
+    ))
 
 
 def _extraction(context: World, case: Case) -> None:
     assert context.confirmed is not None
-    reader = bootstrap.build_job_reader(context.settings, context.database, context.confirmed, llm_port=context.router)
+    reader = bootstrap.build_job_reader(context.settings, context.confirmed, llm_port=context.router)
     asyncio.run(reader.read(case.posting, case.text))
 
 
 def _documents(context: World, case: Case) -> tuple[DocumentPair, TailoringService]:
     service = bootstrap.build_tailoring_service(context.settings, context.database, llm_port=context.router)
     service.candidate = lambda: context.confirmed
-    return asyncio.run(service.gated(_job(case))).pair, service
+    return asyncio.run(service.gated(_job(case))), service
 
 
 def _form(context: World, case: Case, pair: DocumentPair) -> None:

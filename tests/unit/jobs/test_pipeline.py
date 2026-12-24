@@ -25,8 +25,8 @@ def _right(country: str = "CA", sponsorship: bool | None = None, **extra: Any) -
     })  # fmt: skip
 
 
-def _facts(*rights: WorkAuthorization, cleared: bool = False, citizen: bool = False) -> CandidateFacts:
-    return CandidateFacts(rights or (_right(),), cleared, citizen)
+def _facts(*rights: WorkAuthorization, cleared: bool = False) -> CandidateFacts:
+    return CandidateFacts(rights or (_right(),), cleared)
 
 
 def _asks(held: int = 0, missing: int = 0, **fields: Any) -> JobModel:
@@ -60,8 +60,7 @@ def test_where_the_owner_may_work_is_decided_in_code(
 @pytest.mark.parametrize(("model", "facts", "reason"), [
     (_asks(clearance="clearance"), _facts(), "hard_clearance"),
     (_asks(clearance="clearance"), _facts(cleared=True), None),
-    (_asks(clearance="clearance"), _facts(citizen=True), "hard_clearance"),
-    (_asks(clearance="citizenship"), _facts(citizen=True), None),
+    (_asks(clearance="citizenship"), _facts(cleared=True), "hard_clearance"),
     (_asks(min_years=3, role_years=2), _facts(), "hard_years"),
     (_asks(min_years=3, role_years=3), _facts(), None),
     (_asks(lacks_degree=True), _facts(), "hard_degree"),
@@ -105,7 +104,7 @@ def test_only_what_may_have_changed_is_looked_at_again() -> None:
     }  # fmt: skip
     found: list[ProviderPosting] = [posting(n) for n in (*seen, 8, 8)]
     left = unhandled(found, {posting(n).identity: record for n, record in seen.items()}, NOW)
-    assert [p.source_id for p in left] == [f"example:{n}" for n in (6, 7, 8, 5)]  # a failed one goes last
+    assert [p.source_id for p in left] == [f"example:{n}" for n in (4, 6, 7, 8, 5)]  # a failed one goes last
 
 
 def test_titles_are_matched_as_phrases_up_to_a_level() -> None:

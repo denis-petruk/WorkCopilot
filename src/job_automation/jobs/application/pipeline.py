@@ -36,7 +36,6 @@ class CandidateFacts:
 
     rights: tuple[AuthorizationFact, ...]
     cleared: bool  # a security clearance is on the profile
-    citizen: bool
 
     @property
     def countries(self) -> frozenset[str]:
@@ -47,7 +46,7 @@ def ruled_out(model: JobModel, facts: CandidateFacts) -> SkipReason | None:
     """Why not to apply. Legal grounds come first and from confirmed answers only; the rest is the model's reading."""
     if (legal := legal_skip(model, facts.rights)) is not None:
         return legal
-    if model.clearance and not (facts.citizen if model.clearance == "citizenship" else facts.cleared):
+    if model.clearance == "citizenship" or (model.clearance and not facts.cleared):
         return "hard_clearance"
     if model.role_years is not None and model.role_years < (model.min_years or 0):
         return "hard_years"

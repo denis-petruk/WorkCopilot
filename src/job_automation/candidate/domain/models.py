@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime
+from datetime import datetime
 from typing import Annotated, Final, Literal, Self
 from urllib.parse import urlparse
 
@@ -23,13 +23,6 @@ def plausible_person_name(value: str | None) -> bool:
     return 0 < len(text) <= 60 and _PERSON_NAME.fullmatch(text) is not None
 SchemaVersion = Literal[3]
 IntakeStatus = Literal["draft", "in_review", "ready"]
-_PROSE_MARKERS = ".!?;"
-
-
-def is_prose_employment_type(value: str) -> bool:
-    """Detect a sentence that a model placed in the short employment-type label."""
-    stripped = value.strip()
-    return len(stripped) > 40 or len(stripped.split()) > 4 or any(char in stripped for char in _PROSE_MARKERS)
 
 
 def is_http_url(value: str) -> bool:
@@ -57,11 +50,9 @@ class PersonalInfo(CandidateModel):
     first_name: NonBlank | None = None
     middle_name: str | None = None
     last_name: NonBlank | None = None
-    preferred_name: NonBlank | None = None
     location: Location | None = None
     phone_number: str | None = None
     email: str | None = None
-    date_of_birth: date | None = None
 
     @field_validator("email")
     @classmethod
@@ -70,19 +61,11 @@ class PersonalInfo(CandidateModel):
             raise CandidateInvariantError("personal_info.email:invalid_syntax")
         return value
 
-    @field_validator("date_of_birth")
-    @classmethod
-    def _valid_birth_date(cls, value: date | None) -> date | None:
-        if value is not None and value < date(1900, 1, 1):
-            raise CandidateInvariantError("personal_info.date_of_birth:out_of_range")
-        return value
-
 
 class WorkAuthorization(CandidateModel):
     country_code: str
     authorized: bool
     requires_sponsorship: bool | None = None
-    authorization_type: str | None = None
     source: Literal["human_confirmed", "resume_default"] = "human_confirmed"
     confirmed_at: datetime
 
@@ -97,9 +80,6 @@ class WorkAuthorization(CandidateModel):
 
 class ApplicationProfile(CandidateModel):
     work_authorizations: list[WorkAuthorization] = Field(default_factory=list)
-    notice_period_days: int = Field(default=0, ge=0)
-    available_from: PartialDateStr | None = None
-    pronouns: str | None = None
 
     @field_validator("work_authorizations")
     @classmethod
@@ -141,13 +121,6 @@ class Position(_DatedRange):
     location: PositionLocation | None = None
     is_current: bool | None = None
     highlights: list[str] = Field(default_factory=list)
-
-    @field_validator("employment_type")
-    @classmethod
-    def _concise_employment_type(cls, value: str | None) -> str | None:
-        if value is not None and is_prose_employment_type(value):
-            raise CandidateInvariantError("position.employment_type:invalid_prose")
-        return value
 
     @model_validator(mode="after")
     def _current_has_no_end(self) -> Self:
@@ -206,8 +179,6 @@ class Candidate(CandidateModel):
     intake_status: IntakeStatus = "draft"
     master_artifact_id: str | None = None  # only in a profile whose résumé file an older version stored
     send_review_version: int = 0
-    reviewed_resume_sha256: str | None = None  # of the lines the owner approved at the last load
-    extraction_version: str | None = None  # the reading that built the résumé entries
     private_line_hashes: frozenset[str] = frozenset()  # lines the owner marked, pre-marked on the next load
     personal_info: PersonalInfo = Field(default_factory=PersonalInfo)
     application_profile: ApplicationProfile = Field(default_factory=ApplicationProfile)

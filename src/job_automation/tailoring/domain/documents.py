@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Sequence
-from dataclasses import dataclass
 from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -19,10 +18,6 @@ LETTER_FACTS: Final = 2  # sentences about the work; the rewrite may be shorter,
 MAX_BULLETS: Final = 4
 TAILORING_VERSION: Final[str] = "tailoring-draft-v22"
 
-GateOutcome = Literal["passed", "revised", "parked"]
-# With one of these the job is skipped; a letter is written once more first.
-NO_PDF: Final = frozenset({"not_printable", "too_long"})  # a character the fonts lack; more than one page
-HARD_FLAGS: Final = NO_PDF | {"letter_length"}
 # A closed table; what cp1252 already has (dashes, curly quotes, bullet, ellipsis) stays as it is.
 _FOLDED: Final = str.maketrans(
     {
@@ -76,19 +71,10 @@ class DocumentPair(DomainModel):
     resume: Document
     letter: Document
 
-
-@dataclass(frozen=True, slots=True)
-class GateResult:
-    pair: DocumentPair
-    rewritten: bool = False  # the letter was written a second time
-
     @property
-    def hard(self) -> tuple[str, ...]:
-        return tuple(sorted({*self.pair.resume.flags, *self.pair.letter.flags} & HARD_FLAGS))
-
-    @property
-    def outcome(self) -> GateOutcome:
-        return "parked" if self.hard else "revised" if self.rewritten else "passed"
+    def refused(self) -> tuple[str, ...]:
+        """Why the job is skipped: the letter failed its check twice."""
+        return self.letter.flags
 
 
 class EvidencePosition(DomainModel):

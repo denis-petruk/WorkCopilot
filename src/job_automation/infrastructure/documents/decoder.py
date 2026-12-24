@@ -12,14 +12,7 @@ from pypdf import PageObject, PdfReader
 from pypdf.errors import PdfReadError
 
 from job_automation.candidate.domain.privacy import resume_heading, strip_control_glyphs
-from job_automation.shared.errors import (
-    ArtifactSizeLimitError,
-    DocumentDecodeError,
-    EmptyDocumentError,
-    EncryptedDocumentError,
-    ScannedDocumentNeedsOCRError,
-    UnsupportedMediaTypeError,
-)
+from job_automation.shared.errors import DocumentDecodeError
 
 _MAX_PDF_URI_LINKS = 50
 _MAX_PDF_URI_LENGTH = 2048
@@ -111,16 +104,16 @@ class LocalDocumentDecoder:
         """Every page's text, then the links its annotations carry. An image-only page needs OCR."""
         reader = PdfReader(BytesIO(raw_bytes), strict=True)
         if reader.is_encrypted:
-            raise EncryptedDocumentError("resume:encrypted_pdf")
+            raise DocumentDecodeError("resume:encrypted_pdf")
         if len(reader.pages) > self.max_pages:
-            raise ArtifactSizeLimitError("resume:page_limit")
+            raise DocumentDecodeError("resume:page_limit")
         pages: list[str] = []
         uris: list[str] = []
         for number, page in enumerate(reader.pages):
             page_text = _page_text(page, header=number == 0)
             links = _page_links(page)
             if not page_text.strip() and not links and len(page.images):
-                raise ScannedDocumentNeedsOCRError("resume:scanned_pdf_page")
+                raise DocumentDecodeError("resume:scanned_pdf_page")
             pages.append(page_text)
             uris += links
         text = "\n".join(pages)
@@ -129,18 +122,18 @@ class LocalDocumentDecoder:
             link_block = "Links:\n" + "\n".join(list(dict.fromkeys(uris))[:_MAX_PDF_URI_LINKS])
             text = f"{text}\n\n{link_block}" if text.strip() else link_block
         if not text.strip():
-            raise ScannedDocumentNeedsOCRError("resume:scanned_pdf")
+            raise DocumentDecodeError("resume:scanned_pdf")
         return text
 
     def decode(self, raw_bytes: bytes, *, filename: str) -> str:
         """The text of a PDF, or of a .txt or .md file."""
         if not raw_bytes:
-            raise EmptyDocumentError("resume:empty")
+            raise DocumentDecodeError("resume:empty")
         if len(raw_bytes) > self.max_bytes:
-            raise ArtifactSizeLimitError("resume:byte_limit")
+            raise DocumentDecodeError("resume:byte_limit")
         ext = PurePosixPath(filename).suffix.lower()
         if ext not in (".pdf", ".txt", ".md"):
-            raise UnsupportedMediaTypeError("resume:unsupported_format")
+            raise DocumentDecodeError("resume:unsupported_format")
         try:
             text = self._pdf(raw_bytes) if ext == ".pdf" else raw_bytes.decode("utf-8-sig")
         except DocumentDecodeError:
@@ -149,5 +142,5 @@ class LocalDocumentDecoder:
             raise DocumentDecodeError("resume:invalid_document") from None
         text = _one_spelling(text)
         if not text.strip():
-            raise EmptyDocumentError("resume:empty")
+            raise DocumentDecodeError("resume:empty")
         return text
