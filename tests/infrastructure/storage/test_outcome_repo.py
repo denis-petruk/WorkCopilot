@@ -13,7 +13,7 @@ from tests.unit.jobs.builders import database
 
 
 def _row(outcome: str, reason: str = "") -> OutcomeRecord:
-    return OutcomeRecord(outcome=outcome, reason=reason, stamp=VersionStamp("e1", "p1"), artifact_dir="")
+    return OutcomeRecord(outcome=outcome, reason=reason, stamp=VersionStamp("e1", "p1"))
 
 
 def test_outcome_store_read_rule(tmp_path: Path) -> None:

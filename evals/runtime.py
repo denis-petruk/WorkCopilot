@@ -133,7 +133,7 @@ class World:
 
 
 def settings_for(root: Path, *, live: bool) -> AppSettings:
-    values: dict[str, Any] = {"app_data_root": root, "llm_provider": "nvidia", "trace_enabled": False}
+    values: dict[str, Any] = {"app_data_root": root, "trace_enabled": False}
     if live:
         load_env_files()
     else:  # never a real key or endpoint offline, whatever the shell exports

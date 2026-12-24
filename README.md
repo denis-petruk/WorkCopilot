@@ -34,7 +34,7 @@ The first start installs the locked dependencies, then the page asks for your NV
 ## Start as a developer
 
 ```bash
-uv sync --locked --extra test --extra browser
+uv sync --locked --extra test
 ./start-workcopilot.sh                                       # the same start as above
 ```
 

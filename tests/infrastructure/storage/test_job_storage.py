@@ -31,5 +31,5 @@ def test_a_failed_upgrade_leaves_the_earlier_database_and_a_rerun_completes_it(
         assert con.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 2
         assert con.execute("SELECT name FROM sqlite_master WHERE name='job_preferences'").fetchone() is None
     monkeypatch.undo()
-    assert db.apply_migrations() == (3, 4, 5, 6, 7, 8)
+    assert db.apply_migrations() == (3, 4, 5, 6, 7, 8, 9)
     assert db.apply_migrations() == ()

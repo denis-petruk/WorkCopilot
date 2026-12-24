@@ -80,7 +80,7 @@ async def match(run: RunContext, state: RunState) -> dict[str, Any]:
         else:
             run.statuses.append(result[0])
             run.ports.outcomes.record(run.ports.run_id, run.found[key].identity, OutcomeRecord(
-                *result, run.ports.versions, key
+                *result, run.ports.versions
             ))  # fmt: skip
     best = sorted(run.jobs, key=lambda key: -run.jobs[key].asks.score)  # equal ones stay in the order they were found
     return {"queue": [], "ranked": best}

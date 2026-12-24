@@ -41,8 +41,8 @@ class SQLiteOutcomeStore:
                 )
             connection.execute(
                 "INSERT OR REPLACE INTO posting_outcomes (run_id, posting_key, outcome, reason, extractor_version, "
-                "profile_rev, artifact_dir, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (run_id, key, row.outcome, row.reason, row.stamp.extractor, row.stamp.profile_rev, row.artifact_dir,
+                "profile_rev, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (run_id, key, row.outcome, row.reason, row.stamp.extractor, row.stamp.profile_rev,
                  datetime.now(UTC).isoformat()),
             )  # fmt: skip
 

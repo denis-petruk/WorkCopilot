@@ -55,11 +55,11 @@ def seed_candidate(db: SQLiteDatabase, case: dict[str, Any] | None = None) -> No
     extra = {k: v for k, v in (case or {}).items() if k == "work_authorizations"}
     candidate = build_candidate({**_CANDIDATE, "application_profile": {**_CANDIDATE["application_profile"], **extra}})
     candidate = candidate.model_copy(update={"send_review_version": SEND_REVIEW_VERSION})  # loaded by this version
-    columns = {"candidate_id", "revision", "schema_version", "intake_status", "master_artifact_id", "confirmed_at"}
+    columns = {"candidate_id", "revision", "schema_version", "intake_status", "confirmed_at"}
     with db.transaction() as con:
         con.execute("INSERT INTO candidates (candidate_id, schema_version, revision, intake_status, is_active,"
-                    " master_artifact_id, payload_json, created_at, updated_at, confirmed_at) VALUES"
-                    " (?, 3, 0, 'ready', 1, NULL, ?, 'now', 'now', '2026-01-01T00:00:00+00:00')",
+                    " payload_json, created_at, updated_at, confirmed_at) VALUES"
+                    " (?, 3, 0, 'ready', 1, ?, 'now', 'now', '2026-01-01T00:00:00+00:00')",
                     (candidate.candidate_id, candidate.model_dump_json(exclude=columns)))
 
 

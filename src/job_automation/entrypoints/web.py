@@ -1,4 +1,4 @@
-"""The local page: `python -m job_automation web`. A standard-library server for one person on one computer.
+"""The local page: `python -m job_automation`. A standard-library server for one person on one computer.
 
 It holds personal data, so it listens on 127.0.0.1 only and every request needs the cookie of this launch and the
 right Host; a POST also needs our own Origin. A link sets the cookie once: the link given to the browser can be read

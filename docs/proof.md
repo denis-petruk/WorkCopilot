@@ -39,6 +39,8 @@ Each of these was a real failure in an earlier try on the same day. Each has a t
 
 ## Not proven
 
+This is about the recorded run. Later I sent real applications with the app: see the [changelog](../CHANGELOG.md).
+
 - **No real employer's form was touched.** Real pages have date pickers, city boxes and CAPTCHAs that a local copy lacks.
 - The macOS and Windows launchers were not run.
 - One real résumé and one invented one are two people, not a study.

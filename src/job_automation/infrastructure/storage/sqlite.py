@@ -17,7 +17,7 @@ from job_automation.shared.errors import PersistenceError
 _MIGRATIONS = (
     "0001_stage1_candidate_intake.sql", "0002_stage2_skill_catalog.sql", "0003_stage3_job_search.sql",
     "0004_stage11_pipeline.sql", "0005_job_model_cache.sql", "0006_posting_outcomes.sql",
-    "0007_board_catalog.sql", "0008_posting_prints.sql",
+    "0007_board_catalog.sql", "0008_posting_prints.sql", "0009_drop_unused.sql",
 )
 _BUSY_S = 5.0
 

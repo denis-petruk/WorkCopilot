@@ -43,7 +43,10 @@ def database(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SQLiteDatabase:
     monkeypatch.setenv("NVIDIA_API_KEY", "synthetic")
     monkeypatch.setattr(bootstrap, "NvidiaLLMAdapter", lambda *_: SyntheticExtract())
     upgraded = SQLiteDatabase(root / "application.db")
-    assert upgraded.apply_migrations() == (8,)
+    assert upgraded.apply_migrations() == (8, 9)
+    with upgraded.transaction(write=False) as rows:
+        left = {row[0] for row in rows.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert left == {"schema_migrations", "candidates", "posting_outcomes", "posting_prints"}
     return upgraded
 
 

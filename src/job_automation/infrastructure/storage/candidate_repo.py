@@ -10,7 +10,7 @@ from job_automation.candidate.domain.models import Candidate
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
 from job_automation.shared.errors import CandidateInvariantError
 
-_COLUMNS = ("candidate_id", "revision", "schema_version", "intake_status", "master_artifact_id", "confirmed_at")
+_COLUMNS = ("candidate_id", "revision", "schema_version", "intake_status", "confirmed_at")
 _SCHEMA = 3
 
 

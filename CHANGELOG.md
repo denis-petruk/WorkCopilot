@@ -8,6 +8,7 @@ I sent three: one to Tailscale and two to Affirm. The app filled the forms and I
 
 - **A line of skills that is begun is now filled up.** *Why:* the résumé for Tailscale listed only SQL as a language, although most of my work is in Python. The job asked for SQL, and Python came after the limit of 30 skills. I first sorted skills by how often my work names them, but that pushed the generative AI skills out of the résumé for Affirm.
 - **Before I approve, the page says how many jobs at this company I already applied to.** *Why:* four of my applications went to Affirm, and nothing told me. It is a note, not a block.
+- **I removed what a run never uses.** 13 of the 16 tables in the database, two fields left from older versions, one direct dependency, two install groups, old evaluation files and a test file nothing opened. *How I looked:* I recorded which lines the end-to-end tests run, then checked every name, table and file that was left. *What it costs:* the first start deletes the old rows in those tables. The profile and the application history stay.
 
 ## 2026-12-24: what the first run of the short version showed
 

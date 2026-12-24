@@ -53,7 +53,7 @@ What still holds: masking and the guard on every request, the list of lines show
 
 ## How I know it still works
 
-- **1,545 tests pass** on my Mac.
+- **1,555 tests pass** on my Mac.
 - **Live runs** with an invented person and with my own résumé: [proof](proof.md). They were before the third pass.
 - **The live evaluation** ran once on the smaller code and passes every mark: [latest results](../evals/results/latest.md).
 - **The rules are still tests.** The core knows nothing about the browser, the database or the model; only `entrypoints/` connects the parts; LangGraph stays in the files listed in [architecture](architecture.md); no model gets a tool that submits.
@@ -69,4 +69,4 @@ Reviewers who had not done the cutting attacked the result, and found things the
 ## Not checked
 
 - I did not repeat the planted-bug test on today's smaller test suite. On the first pass both the old and the new tests missed 47 of 100 planted bugs in document writing.
-- The whole app on a real employer's form after the third pass, and the macOS and Windows launchers.
+- The Windows launcher.

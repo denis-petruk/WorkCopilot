@@ -31,7 +31,7 @@ def _draft() -> Candidate:
 @pytest.fixture
 def storage(tmp_path: Path) -> _Storage:
     db = SQLiteDatabase(tmp_path / "application.db")
-    assert db.apply_migrations() == (1, 2, 3, 4, 5, 6, 7, 8)
+    assert db.apply_migrations() == (1, 2, 3, 4, 5, 6, 7, 8, 9)
     return db, SQLiteCandidateRepository(db)
 
 
@@ -47,7 +47,7 @@ def test_migration_is_atomic_idempotent_and_configures_each_connection(tmp_path:
     with ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(database.apply_migrations)
         second = pool.submit(database.apply_migrations)
-        assert sorted((first.result(), second.result())) == [(), (1, 2, 3, 4, 5, 6, 7, 8)]
+        assert sorted((first.result(), second.result())) == [(), (1, 2, 3, 4, 5, 6, 7, 8, 9)]
     with database.transaction(write=False) as connection:
         pragmas = [connection.execute(f"PRAGMA {p}").fetchone()[0] for p in _PRAGMAS]
         assert pragmas == [1, 5000]
@@ -68,18 +68,13 @@ def test_each_save_is_a_new_revision_of_the_one_profile(storage: _Storage) -> No
 def _insert_stored(
     database: SQLiteDatabase, payload: str, *, version: int, status: str
 ) -> str:
-    """A profile row and its review, as another version wrote them; returns its id."""
+    """A profile row as another version wrote it; returns its id."""
     stamp, candidate_id = _NOW.isoformat(), "cand-stored"
     with database.transaction() as connection:
         connection.execute(
-            "INSERT INTO candidates (schema_version, intake_status, master_artifact_id, payload_json, "
-            "updated_at, confirmed_at, revision, candidate_id, created_at) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO candidates (schema_version, intake_status, payload_json, "
+            "updated_at, confirmed_at, revision, candidate_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (version, status, payload, stamp, None, 4, candidate_id, stamp),
-        )
-        connection.execute(
-            "INSERT INTO intake_reviews (candidate_id, base_revision, artifact_id, upfront_facts_reviewed, "
-            "gaps_json, ambiguities_json, conflicts_json, updated_at) VALUES (?, 4, NULL, 1, '[]', '[]', '[]', ?)",
-            (candidate_id, stamp),
         )
     return candidate_id
 

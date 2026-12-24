@@ -24,7 +24,6 @@ keywords = [
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
-    "Environment :: Console",
     "Environment :: Web Environment",
     "Intended Audience :: Developers",
     "Intended Audience :: End Users/Desktop",
@@ -39,7 +38,6 @@ classifiers = [
 ]
 
 dependencies = [
-    "langchain-core>=1.0,<2",
     "reportlab>=4",
     "pypdf>=4",
     "python-dotenv>=1,<2",
@@ -57,14 +55,6 @@ test = [
     "pytest>=8,<10",
     "ruff>=0.9,<1.0",
     "mypy==1.20.2",
-]
-browser = [
-    "patchright>=1.50,<2.0",
-]
-dev = [
-    "pytest>=8,<10",
-    "ruff>=0.9,<1.0",
-    "patchright>=1.50,<2.0",
 ]
 
 

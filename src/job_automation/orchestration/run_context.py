@@ -55,8 +55,7 @@ class RunContext:
     def persist(self, item: Job, status: OutcomeStatus, reason: str) -> None:
         posting = item.posting
         self.ports.outcomes.record(self.ports.run_id, item.posting.identity, OutcomeRecord(
-            status, reason, self.ports.versions, item.posting.key,
-            seen_as=(posting.company, posting.title), url=posting.url,
+            status, reason, self.ports.versions, seen_as=(posting.company, posting.title), url=posting.url,
         ))  # fmt: skip
 
     async def submitted(self) -> bool:

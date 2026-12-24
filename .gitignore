@@ -35,5 +35,8 @@ __pycache__/
 *.p12
 *.pfx
 
+# Each evaluation run; only the baseline and the latest result are kept
+/evals/results/20*.json
+
 # Run diary entries are private and stay on this computer
 /docs/run-diary/

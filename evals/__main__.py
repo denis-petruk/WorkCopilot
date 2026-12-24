@@ -60,7 +60,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     model = ""
     if args.live:
         load_env_files()
-        settings = AppSettings(llm_provider="nvidia")
+        settings = AppSettings()
         if not settings.nvidia_api_key.get_secret_value().strip():
             print("evals: --live needs JOB_AGENT_NVIDIA_API_KEY (shell or .env).", file=sys.stderr)
             return 2

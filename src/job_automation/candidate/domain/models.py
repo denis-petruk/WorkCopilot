@@ -178,7 +178,6 @@ class Candidate(CandidateModel):
     schema_version: SchemaVersion = 3
     revision: int = Field(default=0, ge=0)
     intake_status: IntakeStatus = "draft"
-    master_artifact_id: str | None = None  # only in a profile whose résumé file an older version stored
     send_review_version: int = 0
     private_line_hashes: frozenset[str] = frozenset()  # lines the owner marked, pre-marked on the next load
     personal_info: PersonalInfo = Field(default_factory=PersonalInfo)

@@ -25,7 +25,7 @@ jobs:
       - name: Verify lockfile
         run: uv lock --check
       - name: Sync locked environment
-        run: uv sync --locked --extra test --extra browser --python "${{ env.PYTHON_VERSION }}"
+        run: uv sync --locked --extra test --python "${{ env.PYTHON_VERSION }}"
       - name: Compile
         run: uv run --no-sync python -m compileall -q src tests evals
       - name: Test

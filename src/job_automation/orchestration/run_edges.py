@@ -45,7 +45,6 @@ class OutcomeRecord:
     outcome: str
     reason: str
     stamp: VersionStamp
-    artifact_dir: str
     seen_as: tuple[str, str] | None = None  # kept so a repost is recognised after the run folders are gone
     url: str = ""
 
