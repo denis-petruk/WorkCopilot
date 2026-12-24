@@ -64,7 +64,8 @@ def _shown_steps(tab: Page) -> list[str]:
     return list(shown)
 
 
-def _key_and_resume(tab: Page, folder: Path, name: str = "Alex Example") -> None:
+def _key_and_resume(tab: Page, folder: Path, name: str = "") -> None:
+    """``name`` is typed when code found none in the résumé."""
     assert "token" not in tab.url
     key_box = tab.get_by_label("NVIDIA key")  # masked, but not a password field Chrome offers to save
     assert key_box.evaluate("e => [e.type, getComputedStyle(e).webkitTextSecurity]") == ["text", "disc"]
@@ -87,7 +88,9 @@ def _key_and_resume(tab: Page, folder: Path, name: str = "Alex Example") -> None
     upload.set_input_files(str(file))
     tab.get_by_role("button", name="Open it").click()
 
-    tab.get_by_text("What’s your name?").wait_for()  # asked once: it has to come out before anything is sent
+    if not name:
+        return
+    tab.get_by_text("What’s your name?").wait_for()  # it has to come out before anything is sent
     assert _shown_steps(tab)[0] == "name-step"
     _shoot(tab, "2b-name")
     tab.get_by_label("Your full name").fill(name)
@@ -200,6 +203,7 @@ def test_stop_ends_the_run_and_the_status_line_says_so(monkeypatch: pytest.Monke
 
 
 def test_a_name_that_is_not_in_the_resume_is_asked_for_again(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(_owner, "likely_name", lambda text: "")
     with _opened(monkeypatch, ScriptedRun(_TITLE)) as tab:
         _key_and_resume(tab, tmp_path, name="Someone Else")
         tab.get_by_text("That name isn’t in your résumé.").wait_for()

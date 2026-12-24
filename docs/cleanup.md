@@ -34,7 +34,7 @@ Later that day I added rules for what the profile does not say. They cost 199 li
 |---|---|
 | The skill catalog, splitting a posting into sections, reading years and degrees by rules | One request reads the posting and quotes the profile for each skill. Code checks the quotes |
 | Four requests per résumé, with repair steps | One request, asked again only when the answer is broken |
-| Guessing the owner's name, address and city | The page asks once |
+| Guessing the owner's address and city | The page asks once |
 | Many rules for single form questions, pay among them | The writer model answers, and the page lists it before Submit |
 | Forms with several pages | A Greenhouse form has one |
 | The "write it again" buttons, stored documents, the run diary, `reset` | Nothing. I did not need them |
@@ -53,7 +53,7 @@ What still holds: masking and the guard on every request, the list of lines show
 
 ## How I know it still works
 
-- **1,593 tests pass** on my Mac.
+- **1,594 tests pass** on my Mac.
 - **Live runs** with an invented person and with my own résumé: [proof](proof.md). They were before the third pass.
 - **The live evaluation** ran once on the smaller code and passes every mark: [latest results](../evals/results/latest.md).
 - **The rules are still tests.** The core knows nothing about the browser, the database or the model; only `entrypoints/` connects the parts; LangGraph stays in the files listed in [architecture](architecture.md); no model gets a tool that submits.
@@ -63,7 +63,7 @@ What still holds: masking and the guard on every request, the list of lines show
 Reviewers who had not done the cutting attacked the result, and found things the tests had missed:
 
 - The smaller privacy filter let through short street forms, such as "Dr" and "Ln", that the old one caught.
-- It was sure of a wrong name in 14 of 108 difficult résumés, against 5 before. Now code only suggests a name, and the owner confirms it.
+- It was sure of a wrong name in 14 of 108 difficult résumés, against 5 before. Now the owner sees the name code found on the check screen, before anything is sent.
 - The first small truth check let through 181 of 821 false claims. A later version let through 34; the old, larger one let through 217. I have not repeated this set on the third pass.
 
 ## Not checked

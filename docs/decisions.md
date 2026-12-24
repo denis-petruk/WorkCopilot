@@ -144,7 +144,7 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 **What:** Code removes contact details before a request is built. A guard on every model port then masks known identifiers, as a second layer.
 **Why:** The first evaluation found 30 identifiers in outgoing requests, even though a scrubber was already there.
 **Rejected:** The scrubber alone. A guard alone, because then every leak depends on one pattern.
-**Costs:** Loading always asks for a name once. The guard can mask an employer that shares the owner's surname.
+**Costs:** The name code found has to be checked on the page, because a wrong one leaves the real one in. The guard can mask an employer that shares the owner's surname.
 
 ## 19. Graders in code, not a model as judge
 

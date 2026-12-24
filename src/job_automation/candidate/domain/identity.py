@@ -74,7 +74,7 @@ def owner_words(source_text: str, owner_name: str) -> tuple[str, ...]:
 
 
 def likely_name(source_text: str) -> str:
-    """A name to suggest in the field where the owner confirms it, or nothing. Never used without them."""
+    """What looks like the owner's name, or nothing. They see it on the check screen before anything is sent."""
     found: list[str] = []
     for line in [text for text in source_text.splitlines() if text.strip()][:8]:
         if resume_heading(line):

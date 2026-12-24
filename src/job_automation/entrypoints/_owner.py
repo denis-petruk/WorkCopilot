@@ -114,7 +114,6 @@ class Draft:
     sent: tuple[str, ...] = ()  # exactly the lines the model would get
     kept: tuple[str, ...] = ()
     releasable: tuple[str, ...] = ()  # the kept lines the owner may send all the same
-    suggested: str = ""  # what looks like the name, for the owner to confirm
 
 
 Ticked = tuple[tuple[str, ...], tuple[str, ...]]  # work lines that stay here, and kept lines that may go
@@ -205,11 +204,13 @@ class Owner:
                 raise NotAllowed("Pick a PDF, a Word file (.docx) or a text file (.txt or .md).") from None
             raise NotAllowed(f"Couldn’t read that résumé. {plain_error(exc)}") from None
         old = self.candidate.personal_info if self.candidate else PersonalInfo()
-        draft = Draft(data, "", old, suggested=likely_name(text))
-        try:  # the name of the last résumé, when this one has it too
-            self.draft = self._named(draft, _full_name(old))
-        except NotAllowed:
-            self.draft = draft
+        self.draft = draft = Draft(data, "", old)
+        for name in filter(None, (_full_name(old), likely_name(text))):  # the owner sees it on the check screen
+            try:
+                self.draft = self._named(draft, name)
+                break
+            except NotAllowed:  # not in this résumé
+                continue
 
     def name(self, typed: str) -> None:
         """The name to take out of the résumé, as the owner typed it."""

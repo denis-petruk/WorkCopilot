@@ -44,7 +44,7 @@ uv sync --locked --extra test
 
 ```mermaid
 flowchart TD
-    A["Type your name, résumé lines sorted"]:::code --> A2["Check contacts, answer two questions"]:::person
+    A["Name found, résumé lines sorted"]:::code --> A2["Check name and contacts, answer two questions"]:::person
     A2 --> B["Read work history and skills"]:::model
     B --> D["Search boards, drop postings that cannot fit"]:::code
     D --> E["Read the job description, compare with the profile"]:::model

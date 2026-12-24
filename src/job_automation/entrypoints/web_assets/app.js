@@ -63,7 +63,6 @@ function showStep(step) {
   if (step === shownStep) return;
   shownStep = step;
   for (const [name, id] of Object.entries(STEPS)) $(id).hidden = name !== step;
-  if (step === "name") $("owner-name").value = state.suggested_name;
   if (step === "check" || step === "ready") act(async () => showDetails(await call("/api/details")));
 }
 

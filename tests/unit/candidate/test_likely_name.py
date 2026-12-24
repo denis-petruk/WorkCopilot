@@ -1,4 +1,4 @@
-"""The name the page suggests. The owner confirms it, so an empty field is better than a job title."""
+"""The name code finds. The owner sees it before anything is sent; asking is better than taking a job title."""
 
 from __future__ import annotations
 

@@ -86,7 +86,6 @@ class Server(ThreadingHTTPServer):
     def state(self) -> dict[str, Any]:
         return {
             "step": self.owner.step,
-            "suggested_name": self.owner.draft.suggested if self.owner.draft else "",
             "key": self.owner.key.where,
             "chrome": chrome_found(),
             "outdated": self.owner.outdated,

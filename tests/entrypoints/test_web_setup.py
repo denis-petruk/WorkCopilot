@@ -13,7 +13,7 @@ import pytest
 
 from job_automation.candidate.domain.identity import candidate_identifiers
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate
-from job_automation.entrypoints import bootstrap
+from job_automation.entrypoints import _owner, bootstrap
 from job_automation.entrypoints.bootstrap import candidate_facts
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
@@ -101,16 +101,29 @@ def test_a_text_resume_goes_the_same_way_as_a_pdf(monkeypatch: pytest.MonkeyPatc
     with serving(monkeypatch, ScriptedRun(), model) as page:
         page.post("/api/key", {"key": KEY})
         assert page.request("POST", "/api/resume", _TITLE_FIRST.encode(), headers=PDF_HEADERS)[0] == 200
-        assert page.post("/api/name", {"name": "Zephyrine Quillfeather"})["step"] == "check"
         assert "quillfeather" not in " ".join(_shown(page.details()["sent"])).casefold() and model.sent == []
 
 
-def test_the_name_is_asked_once_and_taken_out(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_name_code_got_wrong_is_corrected_on_the_check_screen(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_owner, "likely_name", lambda text: "Python Developer")
+    model, right = SyntheticExtract(), "Zephyrine Quillfeather"
+    with serving(monkeypatch, ScriptedRun(), model) as page:
+        page.post("/api/key", {"key": KEY})
+        assert page.post("/api/resume", resume_pdf(_TITLE_FIRST))["step"] == "check"
+        assert page.form()["contacts"]["name"] == "Python Developer"
+        assert page.request("POST", "/api/begin", page.form(name=right))[0] == 409  # the new lines are shown first
+        assert "quillfeather" not in " ".join(_shown(page.details()["sent"])).casefold() and model.sent == []
+        page.post("/api/begin", page.form(name=right))
+        page.decision("review")
+    assert model.sent and not any("quillfeather" in text.casefold() for text in model.sent)
+
+
+def test_a_name_code_cannot_find_is_asked_once_and_taken_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_owner, "likely_name", lambda text: "")
     model = SyntheticExtract()
     with serving(monkeypatch, ScriptedRun(), model) as page:
         page.post("/api/key", {"key": KEY})
-        asked = page.post("/api/resume", resume_pdf(_TITLE_FIRST))
-        assert asked["step"] == "name" and asked["suggested_name"] == "Zephyrine Quillfeather"
+        assert page.post("/api/resume", resume_pdf(_TITLE_FIRST))["step"] == "name"
         assert page.request("POST", "/api/begin", page.form())[0] == 409
         assert page.request("POST", "/api/name", {"name": "Somebody Else"})[0] == 409  # not in this résumé
         assert model.sent == []
