@@ -142,19 +142,21 @@ def test_a_long_profile_prints_what_is_asked_then_what_its_work_shows() -> None:
     job = candidates()["software"]["employment"][0]
     work = [job | {"positions": [job["positions"][0] | {"highlights": ["Ran the Shown Widget for 3 teams"]}]}]
     printed = _printed_skills(names, "Linux", employment=work, projects=[])
-    assert printed[:2] == ["Linux", "Shown Widget"] and len(printed) == 30
+    assert set(printed[:2]) == {"Linux", "Shown Widget"} and len(printed) == 30
 
 
 def test_a_category_once_begun_takes_every_skill_the_work_names() -> None:
     tools = tuple(f"Lathe {n}" for n in range(32))
     job = candidates()["software"]["employment"][0]
-    work = [job | {"positions": [job["positions"][0] | {"highlights": [f"Work in Python, {', '.join(tools)}"]}]}]
+    work = [job | {"positions": [job["positions"][0] | {"highlights": [f"Python work, tested in Python, {', '.join(tools)}"]}]}]
     held = [skill | {"source_category": "Tools"} for skill in _held(*tools)]
     held += [skill | {"candidate_skill_id": f"l{n}", "source_category": "Languages"}
              for n, skill in enumerate(_held("SQL", "Haskell", "Python"))]  # fmt: skip
     candidate = _candidate(skills=held, employment=work, projects=[])
     lines = select_evidence(candidate, content_words(["SQL"]), TODAY).skill_lines
-    assert lines[0] == "Languages: SQL, Python"
+    assert lines[0] == "Languages: Python, SQL"
+    lines = select_evidence(candidate, content_words([f"Lathe {n}" for n in range(32)]), TODAY).skill_lines
+    assert lines[0].startswith("Languages: Python")  # asked skills of another kind do not push it out
 
 
 def test_a_skill_is_a_name_and_is_said_once() -> None:

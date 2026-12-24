@@ -158,11 +158,18 @@ def _contact(candidate: Candidate) -> EvidenceHeader:
 
 
 def _skill_lines(candidate: Candidate, wanted: frozenset[str], shown: str) -> tuple[str, ...]:
-    """Asked skills first, then those the printed work names, under the profile's own categories, while there is room;
-    a long profile would otherwise fill the page with them. A category once begun takes all that the work names."""
+    """The skill the printed work names most, then the asked ones, then the others the work names, under the profile's
+    own categories, while there is room. A category once begun takes every skill the work names."""
     held = {s.name.casefold(): s for s in candidate.skills if len(s.name.split()) <= 4}
     named = {name for name in held if name in shown.casefold()}
-    ranked = sorted(held.items(), key=lambda s: (not content_words([s[1].name]) <= wanted, s[0] not in named))
+
+    def times(name: str) -> int:
+        return len(re.findall(rf"(?<!\w){re.escape(name)}(?!\w)", shown, re.IGNORECASE))
+
+    most = max(sorted(named), key=times, default="")
+    ranked = sorted(
+        held.items(), key=lambda s: (s[0] != most, not content_words([s[1].name]) <= wanted, s[0] not in named)
+    )
     lines: dict[str, str] = {}
     for n, (name, skill) in enumerate(ranked):
         group = skill.source_category or "Other"
