@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
+import keyring
 import pycountry
 
 from job_automation.candidate.application.service import CandidateIntakeService
@@ -26,14 +27,12 @@ from job_automation.candidate.domain.models import (
     WorkAuthorization,
     plausible_person_name,
 )
-from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.entrypoints.bootstrap import (
     build_intake_container,
     resume_decoder,
     search_country,
 )
 from job_automation.entrypoints.config import AppSettings
-from job_automation.infrastructure.secrets.credentials import KeyringStore
 from job_automation.infrastructure.storage.sqlite import private_directory
 from job_automation.orchestration.run_context import error_code
 from job_automation.shared.errors import (
@@ -45,6 +44,7 @@ from job_automation.shared.errors import (
 from job_automation.shared.llm import LLMUnavailable
 from job_automation.tailoring.domain.documents import preview_lines
 
+_KEY_SERVICE: Final = "job-automation"
 KEY_REF: Final = "job-automation:nvidia_api_key"
 KEY_ENV: Final = "JOB_AGENT_NVIDIA_API_KEY"
 _CHROME_PATHS: Final = (
@@ -88,7 +88,7 @@ class KeyHolder:
             self.where = "environment"
             return
         try:
-            saved = KeyringStore().get(KEY_REF)
+            saved = keyring.get_password(_KEY_SERVICE, KEY_REF)
         except Exception:  # any keyring backend may be missing or locked
             saved = None
         if saved:
@@ -100,7 +100,7 @@ class KeyHolder:
             raise NotAllowed("That doesn’t look like an NVIDIA key. Copy the whole thing and paste it again.")
         os.environ[KEY_ENV] = key
         try:
-            KeyringStore().set(KEY_REF, key)
+            keyring.set_password(_KEY_SERVICE, KEY_REF, key)
             self.where = "keychain"
         except Exception:  # no password store on this computer: keep it in memory only
             self.where = "session"
@@ -118,12 +118,7 @@ class Draft:
     releasable: tuple[str, ...] = ()  # the kept lines the owner may send all the same
 
 
-@dataclass(frozen=True, slots=True, repr=False)
-class Ticked:
-    """What the owner changed about the lines: work lines that stay, and kept lines that go."""
-
-    private: tuple[str, ...] = ()
-    released: tuple[str, ...] = ()
+Ticked = tuple[tuple[str, ...], tuple[str, ...]]  # work lines that stay here, and kept lines that may go
 
 
 def _plain(line: str) -> str:
@@ -169,17 +164,17 @@ def _personal_info(typed: dict[str, Any]) -> PersonalInfo:
         raise NotAllowed("Take another look at your email and phone.") from None
 
 
-def _authorizations(rows: list[dict[str, str]], old: list[WorkAuthorization]) -> list[WorkAuthorization]:
+def _authorizations(rows: list[dict[str, str]]) -> list[WorkAuthorization]:
     """The owner's answers, one pair per country. Nothing is assumed: an answer left open is refused."""
-    known, answers = {entry.country_code: entry for entry in old}, {}
+    answers: dict[str, WorkAuthorization] = {}
     for row in rows:
-        code, now = country_code(row["country"]), datetime.now(UTC)
+        code = country_code(row["country"])
         if row["authorized"] not in _YES_NO or row["sponsorship"] not in _YES_NO:
             break
-        fact = {"authorized": _YES_NO[row["authorized"]], "requires_sponsorship": _YES_NO[row["sponsorship"]],
-                "confirmed_at": now, "source": "human_confirmed"}
-        new = WorkAuthorization(country_code=code, authorized=False, confirmed_at=now)
-        answers[code] = known.get(code, new).model_copy(update=fact)
+        answers[code] = WorkAuthorization(
+            country_code=code, authorized=_YES_NO[row["authorized"]],
+            requires_sponsorship=_YES_NO[row["sponsorship"]], confirmed_at=datetime.now(UTC),
+        )  # fmt: skip
     if not rows or len(answers) < len({country_code(row["country"]) for row in rows}):
         raise NotAllowed("Answer both questions about working there. Only you can.")
     return list(answers.values())
@@ -216,7 +211,7 @@ class Owner:
         if self.candidate is None:
             return "resume"
         ready = self.candidate.intake_status == "ready"
-        return "ready" if ready and confirmed_authorizations(self.candidate.application_profile) else "check"
+        return "ready" if ready and self.candidate.application_profile.confirmed else "check"
 
     def upload(self, data: bytes) -> None:
         if self.key.where is None:
@@ -261,7 +256,7 @@ class Owner:
     async def _ingest(data: bytes, name: str, ticked: Ticked | None = None) -> Candidate:
         return await _service().ingest_and_extract_resume(
             raw_bytes=data, filename="resume.pdf", owner_name=name,
-            private_lines=ticked.private if ticked else None, released_lines=ticked.released if ticked else (),
+            private_lines=ticked[0] if ticked else None, released_lines=ticked[1] if ticked else (),
         )
 
     def recheck(self, typed: str) -> None:
@@ -275,7 +270,7 @@ class Owner:
         """What the check screen and "my details" show."""
         candidate, draft = self.candidate, self.draft
         info = draft.info if draft else candidate.personal_info if candidate else PersonalInfo()
-        facts = confirmed_authorizations(candidate.application_profile) if candidate else []
+        facts = candidate.application_profile.confirmed if candidate else []
         spoken = {True: "yes", False: "no", None: ""}
         rows = [
             {"country": pycountry.countries.get(alpha_2=fact.country_code).name,
@@ -297,8 +292,8 @@ class Owner:
         """The typed details, or ``NotAllowed``: checked before anything starts."""
         old = self.candidate
         info = _personal_info(form["contacts"])
-        before = confirmed_authorizations(old.application_profile) if old else []
-        work = _authorizations(form["work"], before)
+        before = old.application_profile.confirmed if old else []
+        work = _authorizations(form["work"])
         codes = {entry.country_code for entry in work}
         if country_code(info.location.country if info.location and info.location.country else "") not in codes:
             raise NotAllowed("Answer both questions for the country you live in.")
@@ -312,13 +307,13 @@ class Owner:
             raise NotAllowed("The lines below have changed. Look at them again and tick what should stay here.")
         if not set(released) <= set(self.draft.releasable if self.draft else ()):
             raise NotAllowed("That line can’t be sent. It has something personal in it.")
-        return Ticked(private, released)
+        return private, released
 
     def change(self, form: dict[str, Any]) -> None:
         """Save changed contacts and answers of a profile that is already in use."""
         if self.step != "ready":
             raise NotAllowed("Finish the résumé step first.")
-        asyncio.run(self.save(*self.confirmed(form), Ticked()))
+        asyncio.run(self.save(*self.confirmed(form), ((), ())))
 
     async def save(self, info: PersonalInfo, work: list[WorkAuthorization], ticked: Ticked) -> None:
         """Read the uploaded résumé, if there is one, and store the owner's own answers with it as confirmed."""
@@ -343,7 +338,7 @@ def search_terms(title: str, location: str, candidate: Candidate | None) -> tupl
         parts = [part.strip() for part in location.split(",")]
         if len(parts) not in (1, 3) or not pycountry.countries.get(alpha_2=parts[-1].upper()):
             raise NotAllowed("Use two letters for the country, like CA, or write Toronto, ON, CA.")
-        answered = confirmed_authorizations(candidate.application_profile) if candidate else []
+        answered = candidate.application_profile.confirmed if candidate else []
         if parts[-1].upper() not in {fact.country_code for fact in answered}:
             raise NotAllowed("Say first if you can work there. It’s under “Change my details”.")
     return title, location

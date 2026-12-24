@@ -18,7 +18,6 @@ class FormField(DomainModel):
     options: tuple[str, ...] = ()
     value: str = ""
     error: bool = False
-    message: str = ""
     visible: bool = True
     group: str = ""  # the radio group this option belongs to; one checked member answers the group
 
@@ -30,7 +29,6 @@ class PageSnapshot(DomainModel):
     frames: tuple[str, ...] = ()
     markers: tuple[str, ...] = ()
     auth: bool = False  # a sign-in page
-    url: str = ""
 
 
 def _passive_recaptcha(src: str) -> bool:

@@ -12,12 +12,11 @@ from job_automation.infrastructure.llm.common import room_for_answer
 from job_automation.infrastructure.llm.resume_parser import LLMResumeParser
 from job_automation.shared.errors import DocumentDecodeError
 from job_automation.shared.llm import (
-    LLMContextOverflow,
+    LLMError,
     LLMMessage,
     LLMRequest,
     LLMResult,
     LLMSchemaError,
-    LLMTimeout,
 )
 
 _SOURCE = """Alex Example
@@ -44,7 +43,7 @@ class _Model:
         if isinstance(answer, Exception):
             raise answer
         return LLMResult(
-            parsed=schema.model_validate(answer), model_name="synthetic",
+            parsed=schema.model_validate(answer),
             prompt_tokens=100, completion_tokens=100,
         )  # fmt: skip
 
@@ -72,8 +71,8 @@ def test_a_broken_answer_is_asked_for_once_more_at_another_temperature() -> None
 
 
 def test_a_busy_model_is_not_asked_again_here_and_an_empty_resume_is_not_sent() -> None:
-    model = _Model(LLMTimeout("slow"), _ANSWER)
-    with pytest.raises(LLMTimeout):
+    model = _Model(LLMError("slow"), _ANSWER)
+    with pytest.raises(LLMError):
         _read(model)
     assert len(model.calls) == 1
     with pytest.raises(DocumentDecodeError):
@@ -115,5 +114,5 @@ def _budget(content: str) -> int:
 def test_a_long_resume_leaves_less_room_for_the_answer_and_a_longer_one_is_not_sent() -> None:
     assert len(_CV_TEXT) == 16_000 and _budget(_CV_TEXT) == 8_192
     assert 3_000 < _budget("x" * 44_000) < 3_400
-    with pytest.raises(LLMContextOverflow, match="context_budget_insufficient"):
+    with pytest.raises(LLMError, match="context_budget_insufficient"):
         _budget("x" * 60_000)

@@ -40,7 +40,6 @@ class Recorded:
         self.used += 1
         return LLMResult(
             parsed=schema.model_validate(item),
-            model_name="recorded",
             prompt_tokens=1, completion_tokens=1,
         )
 

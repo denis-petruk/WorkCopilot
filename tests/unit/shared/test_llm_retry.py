@@ -37,7 +37,7 @@ class _Flaky:
         self.calls += 1
         if self.calls <= self.failures:
             raise LLMUnavailable("synthetic 429")
-        return LLMResult(parsed=_Out(ok=True), model_name="m")
+        return LLMResult(parsed=_Out(ok=True))
 
 
 @pytest.mark.parametrize(

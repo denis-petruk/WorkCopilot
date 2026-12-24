@@ -68,22 +68,22 @@ class WebPerson:
         data |= {"company": job.posting.company, "title": job.posting.title}
         stop = _Stop(f"d{next(self._ids)}", data, allowed, files)
         self._open = stop
-        look: asyncio.Task[bool] | None = None
+
+        async def watch(look: Callable[[], Awaitable[bool]]) -> None:
+            while not await look():
+                await asyncio.sleep(_POLL_S)
+            stop.answer = stop.answer or "submitted"
+
+        watching = [asyncio.create_task(watch(seen))] if seen else []  # one look at a real page takes seconds
         try:
             while stop.answer is None:
-                if seen is not None and look is None:
-                    look = asyncio.ensure_future(seen())  # beside the wait: one look at a real page takes seconds
                 await asyncio.sleep(_POLL_S)
-                if look is not None and look.done():
-                    if look.result():
-                        return "submitted"
-                    look = None
             return stop.answer
         finally:
             self._open = None
-            if look is not None and not look.done():
-                look.cancel()
-                await asyncio.gather(look, return_exceptions=True)
+            for task in watching:
+                task.cancel()
+            await asyncio.gather(*watching, return_exceptions=True)
 
     async def approve(self, job: Job, documents: Documents) -> bool:
         pair = documents.pair

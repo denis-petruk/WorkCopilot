@@ -11,8 +11,7 @@ import pytest
 from job_automation.infrastructure.search import greenhouse
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter, shipped_boards
 from job_automation.jobs.domain.models import ProviderPosting
-from job_automation.jobs.domain.search_plan import plan_from_titles
-from job_automation.jobs.ports import SearchQuery
+from job_automation.jobs.domain.search_plan import SearchQuery, plan_from_titles
 from tests.unit.jobs.builders import no_sleep
 
 
@@ -40,7 +39,7 @@ def _search(adapter: GreenhouseAdapter, **changes: object) -> tuple[ProviderPost
 
 def _query(**changes: object) -> SearchQuery:
     title = str(changes.pop("title", "Software Engineer"))
-    return SearchQuery.model_validate({
+    return SearchQuery(**{  # type: ignore[arg-type]
         "plan": plan_from_titles([title, "Software Developer"] if title == "Software Engineer" else [title]),
         "country_code": "CA",
         **changes,
@@ -182,7 +181,7 @@ def test_a_board_that_is_gone_is_empty_and_only_a_404_says_so() -> None:
 
     adapter = _adapter(board, boards=["alive", "ghost"])
     first = _search(adapter)
-    for posting, reason in zip(first, ("jd_not_found", "jd_not_found", "jd_unavailable"), strict=True):
+    for posting, reason in zip(first, ("jd_unavailable", "jd_not_found", "jd_unavailable"), strict=True):
         with pytest.raises(ValueError, match=f"^{reason}$"):
             asyncio.run(adapter.describe(posting))
     assert _search(adapter, title="Astronaut") == () and requests == ["alive", "ghost"]

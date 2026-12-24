@@ -62,25 +62,3 @@ class RunState(TypedDict):
     outcome: tuple[OutcomeStatus, str] | None  # set by the step that ends this job
 
 
-def after_search(state: RunState) -> Literal["match", "__end__"]:
-    return "match" if state["queue"] else "__end__"
-
-
-def after_match(state: RunState) -> Literal["write", "__end__"]:
-    return "write" if state["ranked"] else "__end__"
-
-
-def after_write(state: RunState) -> Literal["approve", "record"]:
-    return "record" if state["outcome"] else "approve"
-
-
-def after_approve(state: RunState) -> Literal["fill", "record"]:
-    return "record" if state["outcome"] else "fill"
-
-
-def after_fill(state: RunState) -> Literal["hand_over", "record"]:
-    return "record" if state["outcome"] else "hand_over"
-
-
-def after_record(state: RunState) -> Literal["write", "__end__"]:
-    return "write" if state["ranked"] else "__end__"

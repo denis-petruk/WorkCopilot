@@ -12,9 +12,7 @@ import pytest
 from job_automation.candidate.domain.models import Candidate, Employment, Location, PersonalInfo, Position
 from job_automation.infrastructure.storage.candidate_repo import SQLiteCandidateRepository
 from job_automation.infrastructure.storage.sqlite import SQLiteDatabase
-from job_automation.shared.errors import (
-    PathTraversalError,
-)
+from job_automation.shared.errors import PersistenceError
 
 _NOW = datetime(2026, 12, 5, tzinfo=UTC)
 _PRAGMAS = ("foreign_keys", "busy_timeout")
@@ -119,7 +117,7 @@ def test_database_rejects_unsafe_sidecar(tmp_path: Path) -> None:
     target.write_bytes(b"untouched")
     sidecar = tmp_path / "application.db-wal"
     sidecar.symlink_to(target)
-    with pytest.raises(PathTraversalError):
+    with pytest.raises(PersistenceError):
         db.apply_migrations()
     assert target.read_bytes() == b"untouched"
 

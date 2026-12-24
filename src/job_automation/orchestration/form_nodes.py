@@ -7,7 +7,7 @@ from typing import Any, Final
 
 from langgraph.types import interrupt
 
-from job_automation.orchestration.run_context import RunContext, ends_this_job
+from job_automation.orchestration.run_context import RunContext
 from job_automation.orchestration.run_edges import UNCONFIRMED, RunState
 
 _WHY: Final[Mapping[str, str]] = {
@@ -29,7 +29,6 @@ def plain_reason(reason: str) -> str:
     return _WHY.get(reason) or _WHY[reason.partition(":")[0] + ":"]
 
 
-@ends_this_job("form")
 async def fill(run: RunContext, state: RunState) -> dict[str, Any]:
     """Open the form in Chrome and fill it up to Submit with the documents the owner approved."""
     ports, key = run.ports, state["ranked"][0]

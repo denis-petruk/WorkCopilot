@@ -15,11 +15,10 @@ from job_automation.candidate.domain.identity import (
     withhold_identity,
 )
 from job_automation.candidate.domain.models import SEND_REVIEW_VERSION, ApplicationProfile, Candidate, PersonalInfo
-from job_automation.candidate.domain.review import confirm_details, replace_resume
 from job_automation.candidate.ports import CandidateRepository, DocumentDecoderPort, ResumeExtractionPort
 from job_automation.shared.egress import known_identifiers
 from job_automation.shared.errors import CandidateNotReadyError, SendReviewRequiredError
-from job_automation.shared.llm import LLMContextOverflow
+from job_automation.shared.llm import LLMError
 
 _MAX_CHARS = 20_000  # of résumé text
 
@@ -46,6 +45,16 @@ def _hold_back(
         marks += remembered
         held = withhold_identity(text, words, private_lines=tuple(marks), released_lines=tuple(released))
     return held, (known - set(map(_line_hash, freed))) | set(map(_line_hash, marks))
+
+
+def replace_resume(stored: Candidate | None, read: Candidate, name: dict[str, str | None]) -> Candidate:
+    """A newly read résumé replaces everything read from the old one. The owner's answers and contacts stay, with the
+    name they typed, and the owner checks them all again before a run."""
+    old = stored or read
+    return read.model_copy(update={
+        "candidate_id": old.candidate_id, "revision": old.revision, "intake_status": "in_review",
+        "application_profile": old.application_profile, "personal_info": old.personal_info.model_copy(update=name),
+    })  # fmt: skip
 
 
 class CandidateIntakeService:
@@ -80,7 +89,7 @@ class CandidateIntakeService:
         The file itself is never stored."""
         text = self._decoder.decode(raw_bytes, filename=filename)
         if len(text) > _MAX_CHARS:
-            raise LLMContextOverflow("resume:character_limit")
+            raise LLMError("resume:character_limit")
         stored = self.active_candidate()
         words = owner_words(text, owner_name)
         known = stored.private_line_hashes if stored else frozenset()
@@ -101,4 +110,6 @@ class CandidateIntakeService:
         stored = self.active_candidate()
         if stored is None:
             raise CandidateNotReadyError("candidate:not_found")
-        return self._repository.save(confirm_details(stored, info, profile, self._clock()))
+        return self._repository.save(stored.model_copy(
+            update={"personal_info": info, "application_profile": profile}
+        ).confirm_ready(self._clock()))

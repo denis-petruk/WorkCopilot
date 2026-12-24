@@ -10,8 +10,7 @@ import pytest
 from job_automation.infrastructure.search.greenhouse import GreenhouseAdapter
 from job_automation.infrastructure.search.location import open_to
 from job_automation.jobs.application.pipeline import unhandled
-from job_automation.jobs.domain.search_plan import plan_from_titles
-from job_automation.jobs.ports import SearchQuery
+from job_automation.jobs.domain.search_plan import SearchQuery, plan_from_titles
 from job_automation.orchestration.run_edges import SeenRecord, VersionStamp
 
 _OPEN_TO_CANADA = (

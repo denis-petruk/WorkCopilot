@@ -49,7 +49,7 @@ class _Port:
 
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
         self.sent.append(json.dumps([m.content for m in request.messages], ensure_ascii=False))
-        return LLMResult(parsed=schema(), model_name="m")
+        return LLMResult(parsed=schema())
 
 
 def _request(system: str, user: str) -> LLMRequest:

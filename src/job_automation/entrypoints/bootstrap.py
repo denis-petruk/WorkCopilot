@@ -15,7 +15,6 @@ from job_automation.candidate.application.service import CandidateIntakeService,
 from job_automation.candidate.domain.facts import facts_for_matching
 from job_automation.candidate.domain.identity import candidate_identifiers
 from job_automation.candidate.domain.models import Candidate
-from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.entrypoints.config import AppSettings
 from job_automation.forms.application.service import CAPTCHA, FormService
 from job_automation.forms.ports import PageError, PagePort
@@ -37,8 +36,7 @@ from job_automation.infrastructure.storage.sqlite import (
 from job_automation.infrastructure.tracing.trace_sink import JsonlTraceSink
 from job_automation.jobs.application.pipeline import GREENHOUSE_CANDIDATE_LIMIT, CandidateFacts, unhandled
 from job_automation.jobs.domain.models import Job
-from job_automation.jobs.domain.search_plan import SearchPlan
-from job_automation.jobs.ports import SearchQuery
+from job_automation.jobs.domain.search_plan import SearchPlan, SearchQuery
 from job_automation.orchestration.run_edges import VersionStamp
 from job_automation.orchestration.run_ports import Documents, Person, RunEvent, RunPorts
 from job_automation.shared.egress import EgressGuard, Identifiers, loading
@@ -164,7 +162,7 @@ def build_tailoring_service(
 
 def candidate_facts(candidate: Candidate) -> CandidateFacts:
     """Where the owner may work, from their own answers only. Decided in code: no model reads this."""
-    rights = tuple(confirmed_authorizations(candidate.application_profile))
+    rights = tuple(candidate.application_profile.confirmed)
     return CandidateFacts(
         rights,
         cleared=any("clearance" in item.name.casefold() for item in candidate.credentials),

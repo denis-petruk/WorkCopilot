@@ -119,7 +119,7 @@ def test_an_answer_cut_at_the_limit_leaves_only_a_code_in_the_trace(tmp_path: Pa
     cfg = AppSettings(app_data_root=tmp_path, nvidia_api_key=SecretStr("test"))
     adapter = NvidiaLLMAdapter(cfg, "MODEL_WRITER", async_transport=httpx.MockTransport(dispatch))
     traced = TracingLLMPort(adapter, JsonlTraceSink(tmp_path), workflow="tailor", role="MODEL_WRITER", model="test")
-    req = LLMRequest(messages=(LLMMessage(role="user", content="Fake input."),),
+    req = LLMRequest(messages=(LLMMessage(role="system", content="Rules."), LLMMessage(role="user", content="Hi.")),
                      model_role="MODEL_WRITER", max_tokens=512, timeout_s=10)
     with pytest.raises(LLMSchemaError):
         asyncio.run(traced.invoke(req, Letter))

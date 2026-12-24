@@ -58,12 +58,12 @@ def test_facts_are_numbered_under_their_job() -> None:
     assert [fact.position for fact in told] == [0, 0, 0, 0, 1, None, None]
 
 
-def test_too_many_facts_lose_the_last_ones_but_no_job_loses_all() -> None:
+def test_a_job_with_very_many_lines_is_told_by_its_first_ones() -> None:
     first, second = facts().positions
-    long = tuple(f"Wrote {word} services " + "for the team " * 100 for word in ("Python", *"abcdefgh"))
-    evidence = facts(positions=(first.model_copy(update={"highlights": long}), second))
-    text, told = writer_facts(evidence)
-    assert len(text) < 10_000 and told[0].text == long[0] and any(fact.position == 1 for fact in told)
+    many = tuple(f"Wrote service {word}" for word in "abcdefghijklmnopqrst")
+    _, told = writer_facts(facts(positions=(first.model_copy(update={"highlights": many}), second)))
+    assert [fact.text for fact in told if fact.position == 0] == list(many[:12])
+    assert any(fact.position == 1 for fact in told)
 
 
 def test_the_posting_is_told_from_its_extracted_lines_and_is_capped() -> None:

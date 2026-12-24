@@ -192,7 +192,6 @@ def without_contact_header(text: str) -> str:
     return text[start + 1 :] if start >= 0 else ""
 
 
-_RULE = re.compile(r"\s*(?:[*_-]\s*){3,}")
 _LINE_MARK = re.compile(r"\s*(#{1,6}|[-*+•])\s+")
 
 
@@ -202,7 +201,7 @@ def preview_lines(text: str) -> list[tuple[LineKind, str]]:
     for line in text.splitlines():
         mark = _LINE_MARK.match(line)
         words = re.sub(r"[*`]+", "", line[mark.end():] if mark else line).strip()
-        if not words or _RULE.fullmatch(line):
+        if not re.search(r"\w", words):  # empty, or a rule across the page
             continue
         if mark:
             out.append(("heading" if mark[1].startswith("#") else "item", words))

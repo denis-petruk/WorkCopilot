@@ -283,7 +283,7 @@ def test_a_search_that_runs_dry_asks_for_wider_titles(monkeypatch: pytest.Monkey
             return None
         asked.append(text)
         titles = [["Quantum Gardener"], ["Quantum Gardener", "Software Engineer"]][min(len(asked), 2) - 1]
-        return reply({"content": json.dumps({"titles": titles, "years_experience": 3, "level": "mid"})})
+        return reply({"content": json.dumps({"titles": titles, "level": "mid"})})
 
     rig.wire.fault = ideas
     assert rig.run(title="").ok

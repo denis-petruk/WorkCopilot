@@ -43,10 +43,10 @@ class MemoryKeys:
 
     saved: dict[str, str] = {}
 
-    def get(self, ref: str) -> str | None:
+    def get_password(self, service: str, ref: str) -> str | None:
         return self.saved.get(ref)
 
-    def set(self, ref: str, secret: str) -> None:
+    def set_password(self, service: str, ref: str, secret: str) -> None:
         self.saved[ref] = secret
 
 
@@ -69,7 +69,7 @@ class SyntheticExtract:
             "complete": True,
         })  # fmt: skip
         return LLMResult(
-            parsed=schema.model_validate(values), model_name="synthetic",
+            parsed=schema.model_validate(values),
             prompt_tokens=1, completion_tokens=1,
         )
 
@@ -226,7 +226,7 @@ def serving(monkeypatch: pytest.MonkeyPatch, search: Any, model: Any = None) -> 
     for name in (_owner.KEY_ENV, "NVIDIA_API_KEY"):
         monkeypatch.setenv(name, "")  # restored afterwards, whatever the server sets
     MemoryKeys.saved = {}
-    monkeypatch.setattr(_owner, "KeyringStore", MemoryKeys)
+    monkeypatch.setattr(_owner, "keyring", MemoryKeys())
     monkeypatch.setattr(web, "search_jobs", search)
     port = model or SyntheticExtract()
     monkeypatch.setattr(bootstrap, "_llm_adapter", lambda *_: port)

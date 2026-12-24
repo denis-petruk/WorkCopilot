@@ -15,6 +15,7 @@ import sys
 import threading
 import webbrowser
 from collections.abc import Callable
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from typing import Any
@@ -54,8 +55,7 @@ class Server(ThreadingHTTPServer):
     def __init__(self, port: int = 0) -> None:
         super().__init__((_HOST, port), _Handler)
         self.token = secrets.token_urlsafe(32)  # the cookie secret: never in a link
-        opened, printed = secrets.token_urlsafe(32), secrets.token_urlsafe(32)  # each works once
-        self.links, self._opened, self._printed = {opened, printed}, opened, printed
+        self._link: str | None = secrets.token_urlsafe(32)  # works once
         self.authority = f"{_HOST}:{self.server_address[1]}"
         self.cookie = f"workcopilot_{self.server_address[1]}"
         self.run = RunController()
@@ -65,19 +65,13 @@ class Server(ThreadingHTTPServer):
     @property
     def url(self) -> str:
         """The link handed to the browser."""
-        return f"http://{self.authority}/?token={self._opened}"
-
-    @property
-    def spare_url(self) -> str:
-        """The link shown in the window, for when the browser did not open. It is on no command line."""
-        return f"http://{self.authority}/?token={self._printed}"
+        return f"http://{self.authority}/?token={self._link}"
 
     def use_link(self, given: str) -> bool:
-        try:
-            self.links.remove(given)  # atomic, so two requests cannot both use it
-        except KeyError:
-            return False
-        return True
+        with self.changing:
+            fits = self._link is not None and hmac.compare_digest(given.encode(), self._link.encode())
+            self._link = None if fits else self._link
+        return fits
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         print(f"web: request_failed {type(sys.exception()).__name__}", file=sys.stderr)
@@ -147,14 +141,9 @@ class _Handler(BaseHTTPRequestHandler):
         self.close_connection = True  # the body, if any, is not read
         self._json({"error": reason}, code)
 
-    def _token_matches(self, given: str) -> bool:
-        return hmac.compare_digest(given.encode(), self.server.token.encode())
-
     def _has_cookie(self) -> bool:
-        cookies = dict(
-            part.strip().split("=", 1) for part in self.headers.get("Cookie", "").split(";") if "=" in part
-        )
-        return self._token_matches(cookies.get(self.server.cookie, ""))
+        given = SimpleCookie(self.headers.get("Cookie", "")).get(self.server.cookie)
+        return given is not None and hmac.compare_digest(given.value.encode(), self.server.token.encode())
 
     def _allowed(self, *, post: bool) -> bool:
         if self.headers.get("Host") != self.server.authority:  # DNS rebinding
@@ -261,11 +250,11 @@ class _Handler(BaseHTTPRequestHandler):
 
 def serve(port: int = 0, *, open_browser: bool = True) -> int:
     server = Server(port)
-    link = server.spare_url if open_browser else server.url
+    link = server.url
     print(f"WorkCopilot is ready. If your browser didn’t open, use this link. It works once:\n\n  {link}\n")
     print("Leave this window open while you use it. Close it when you’re done.", flush=True)
     if open_browser:
-        threading.Timer(0.3, webbrowser.open, (server.url,)).start()
+        threading.Timer(0.3, webbrowser.open, (link,)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -15,14 +15,11 @@ from pydantic import BaseModel, SecretStr
 from job_automation.entrypoints.config import AppSettings
 from job_automation.infrastructure.llm.http_chat import NvidiaLLMAdapter
 from job_automation.shared.llm import (
-    LLMContextOverflow,
     LLMError,
     LLMMessage,
     LLMRequest,
     LLMSchemaError,
-    LLMTimeout,
     LLMUnavailable,
-    LLMUnsupportedCapability,
     ModelRole,
 )
 
@@ -114,9 +111,9 @@ def _timeout(_: httpx.Request) -> httpx.Response:
     ("handler", "error"),
     [
         (lambda _: _failure(401, "bad key"), LLMError),
-        (lambda _: _failure(404, "not found"), LLMUnsupportedCapability),
-        (lambda _: _failure(400, "maximum context length exceeded"), LLMContextOverflow),
-        (_timeout, LLMTimeout),
+        (lambda _: _failure(404, "not found"), LLMError),
+        (lambda _: _failure(400, "maximum context length exceeded"), LLMError),
+        (_timeout, LLMError),
         (lambda _: _completion('{"company": "Only"}'), LLMSchemaError),
     ],
     ids=["auth", "missing_model", "context", "timeout", "schema"],
@@ -171,7 +168,7 @@ def test_malformed_http_envelope_does_not_retain_decoder_exception(tmp_path: Pat
         ("MODEL_EXTRACT", 200, "base/model", None),
         ("MODEL_WRITER", 200, "strong/writer", None),
         ("MODEL_EXTRACT", 400, "base/model", LLMError),  # a refused response format is not asked another way
-        ("MODEL_WRITER", 404, "strong/writer", LLMUnsupportedCapability),  # no other model answers for it
+        ("MODEL_WRITER", 404, "strong/writer", LLMError),  # no other model answers for it
         ("MODEL_WRITER", 503, "strong/writer", LLMUnavailable),
     ],
 )
@@ -192,7 +189,7 @@ def test_each_role_asks_its_own_model_once(
     request = _request().model_copy(update={"model_role": role})
 
     if error is None:
-        assert asyncio.run(adapter.invoke(request, _SampleOut)).model_name == model
+        asyncio.run(adapter.invoke(request, _SampleOut))
     else:
         with pytest.raises(error):
             asyncio.run(adapter.invoke(request, _SampleOut))

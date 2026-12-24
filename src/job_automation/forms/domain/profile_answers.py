@@ -14,7 +14,6 @@ from typing import Literal
 import pycountry
 
 from job_automation.candidate.domain.models import Candidate, Location, WorkAuthorization
-from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.forms.domain.fill import (
     country_codes,
     is_eeo,
@@ -104,7 +103,7 @@ def _true_option(option: str, asks_sponsorship: bool, entry: WorkAuthorization) 
 def _legal(field: FormField, candidate: Candidate, posting: PostingContext) -> str | None:
     field = field.model_copy(update={"label": without_employer(field.label, posting.employer)})
     country = asked_country(field.label, posting.country)
-    facts = confirmed_authorizations(candidate.application_profile)
+    facts = candidate.application_profile.confirmed
     entry = next((e for e in facts if e.country_code == country), None)
     answer = None if entry is None else legal_value(field.label, entry.authorized, entry.requires_sponsorship)
     if entry is None or answer is None:

@@ -35,7 +35,6 @@ class LLMResult(BaseModel):
     """The checked answer, and what it cost."""
 
     parsed: BaseModel
-    model_name: str
     prompt_tokens: int = 0
     completion_tokens: int = 0
 
@@ -48,21 +47,9 @@ class LLMError(DomainError):
     """A model call failed."""
 
 
-class LLMTimeout(LLMError):
-    """No answer in time."""
-
-
 class LLMUnavailable(LLMError):
     """A transient provider failure (429, 5xx, no connection): wait and retry; no posting is at fault."""
 
 
 class LLMSchemaError(LLMError):
     """The answer does not have the asked-for shape. The message is a code, never text of the answer."""
-
-
-class LLMUnsupportedCapability(LLMError):
-    """The model or the key is missing."""
-
-
-class LLMContextOverflow(LLMError):
-    """The request is longer than the model reads."""

@@ -123,7 +123,7 @@ _PLANTED = {
     "shared/d.py": "from job_automation.entrypoints import app\nimport langgraph.graph\n",
     "orchestration/run_edges.py": "import langchain_core\nfrom job_automation.infrastructure.llm import port\n",
     "orchestration/form_nodes.py": "from langgraph.types import Command\n",
-    "skills/e.py": "from job_automation.infrastructure.llm.tailoring import _tag, public\n",
+    "jobs/e.py": "from job_automation.infrastructure.llm.tailoring import _tag, public\n",
 }
 _EXPECTED = (
     "a.py: playwright playwright", "a.py: protocol Port", "a.py: retired Outcome", "b.py: domain langchain_core",
@@ -146,8 +146,8 @@ def test_each_rule_reports_a_planted_violation(tmp_path: Path) -> None:
 
 def test_every_context_has_its_layers_and_the_root_stays_empty() -> None:
     for context in _CONTEXTS:
-        # the skill catalog ships with the code, so that context needs nothing from outside
-        assert context == "skills" or (SOURCE / context / "ports.py").is_file(), context
+        # what a job asks for is read by the model adapter, so that context names nothing it needs from outside
+        assert context == "jobs" or (SOURCE / context / "ports.py").is_file(), context
         assert (SOURCE / context / "domain" / "__init__.py").is_file(), context
     assert {path.name for path in SOURCE.glob("*.py")} == {"__init__.py", "__main__.py"}
     assert all((SOURCE / file).is_file() for file in (_EDGES, *_LANGGRAPH_ALLOWED))

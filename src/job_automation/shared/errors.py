@@ -36,16 +36,8 @@ class SendReviewRequiredError(CandidateNotReadyError):
         self.releasable = releasable  # withheld lines the owner may let go
 
 
-class SchemaVersionMismatchError(DomainError):
-    """The persisted schema version cannot be read by this application."""
-
-
 class PersistenceError(DomainError):
     """A local persistence operation could not be completed."""
-
-
-class PathTraversalError(PersistenceError):
-    """A path failed containment or symlink checks."""
 
 
 class DocumentDecodeError(DomainError):

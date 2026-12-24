@@ -8,7 +8,6 @@ import pytest
 
 from job_automation.candidate.domain.intake import ExtractedResume
 from job_automation.candidate.domain.models import ApplicationProfile, Candidate, WorkAuthorization
-from job_automation.candidate.domain.work_auth import confirmed_authorizations
 from job_automation.forms.domain.page import FormField
 from job_automation.forms.domain.profile_answers import PostingContext, confirmed_answer
 from tests.support.intake_fakes import MemoryRepo, load_resume
@@ -47,5 +46,5 @@ def test_a_suggestion_an_older_version_stored_is_used_by_nothing() -> None:
     )
     field = FormField(id="f", label="Are you legally authorized to work in Canada?", kind="select",
                       options=("Yes", "No"), required=True)  # fmt: skip
-    assert confirmed_authorizations(candidate.application_profile) == []
+    assert candidate.application_profile.confirmed == []
     assert confirmed_answer(field, candidate, PostingContext("X", "CA")) is None

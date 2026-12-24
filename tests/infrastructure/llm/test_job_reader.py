@@ -25,7 +25,7 @@ class _Model:
         answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
         if answer is None:
             raise LLMSchemaError("synthetic")
-        return LLMResult(parsed=schema.model_validate(answer), model_name="m",
+        return LLMResult(parsed=schema.model_validate(answer),
                          prompt_tokens=1, completion_tokens=1)  # fmt: skip
 
 

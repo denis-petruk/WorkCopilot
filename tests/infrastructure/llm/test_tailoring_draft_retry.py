@@ -13,7 +13,6 @@ from job_automation.shared.llm import (
     LLMRequest,
     LLMResult,
     LLMSchemaError,
-    LLMTimeout,
 )
 from job_automation.tailoring.ports import TailorInput
 from tests.support.sample_data import sample_tailor_case
@@ -35,7 +34,7 @@ class _Port:
         if self.errors:
             raise self.errors.pop(0)
         parsed = schema.model_validate(sample_tailor_case()["responses"][0])
-        return LLMResult(parsed=parsed, model_name="fake")
+        return LLMResult(parsed=parsed)
 
 
 def test_one_schema_failure_is_retried_once_with_the_same_request() -> None:
@@ -57,7 +56,6 @@ def test_a_second_schema_failure_raises_after_two_calls_without_chaining_the_fir
 @pytest.mark.parametrize(
     ("error", "revise"),
     [
-        (LLMTimeout("synthetic"), False),
         (LLMError("synthetic"), False),
         (LLMSchemaError("synthetic"), True),
     ],

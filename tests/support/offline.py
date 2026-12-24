@@ -43,7 +43,6 @@ class ScriptedLLM:
             raise LLMError(f"offline:unscripted:{schema.__name__}")
         return LLMResult(
             parsed=schema.model_validate(canned),
-            model_name="offline",
             prompt_tokens=1, completion_tokens=1,
         )
 
@@ -91,6 +90,6 @@ class ExtractPort:
             complete=True,
         )  # fmt: skip
         return LLMResult(
-            parsed=schema.model_validate(values), model_name="qwen3.5:9b",
+            parsed=schema.model_validate(values),
             prompt_tokens=120, completion_tokens=45,
         )

@@ -31,7 +31,7 @@ def test_every_request_needs_the_launch_token(page: Page, method: str, path: str
 def test_a_link_works_once_and_never_carries_the_cookie_secret(page: Page) -> None:
     assert page.server.server_address[0] == "127.0.0.1"  # loopback only
     link = "/?" + page.server.url.split("?")[1]
-    assert page.server.token not in page.server.url + page.server.spare_url
+    assert page.server.token not in page.server.url
 
     status, headers, _ = page.request("GET", link, token="")
     assert status == 303 and headers["Location"] == "/"
@@ -42,7 +42,6 @@ def test_a_link_works_once_and_never_carries_the_cookie_secret(page: Page) -> No
     assert page.request("GET", link)[0] == 303  # the owner's own tab, which has the cookie, goes to the page
     assert page.request("GET", "/?token=old", token="")[0] == 401
     assert page.request("GET", f"/?token={page.server.token}", token="")[0] == 401
-    assert page.request("GET", "/?" + page.server.spare_url.split("?")[1], token="")[0] == 303  # the printed one
 
 
 def test_each_launch_has_its_own_token(page: Page, monkeypatch: pytest.MonkeyPatch) -> None:

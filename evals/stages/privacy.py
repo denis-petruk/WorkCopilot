@@ -48,9 +48,7 @@ class StaticPage:
         self.fields = {f.id: f for f in _FIELDS}
 
     async def snapshot(self) -> PageSnapshot:
-        return PageSnapshot(
-            url="https://boards.greenhouse.io/evalboard/jobs/1", fields=tuple(self.fields.values())
-        )
+        return PageSnapshot(fields=tuple(self.fields.values()))
 
     async def fill(self, field_id: str, value: str) -> None:
         self.fields[field_id] = self.fields[field_id].model_copy(update={"value": value})

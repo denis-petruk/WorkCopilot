@@ -15,7 +15,7 @@ import httpx
 from job_automation.infrastructure.search.description import sanitize_description
 from job_automation.infrastructure.search.location import open_to
 from job_automation.jobs.domain.models import ProviderPosting
-from job_automation.jobs.ports import SearchQuery
+from job_automation.jobs.domain.search_plan import SearchQuery
 
 BOARD_SLUG = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 _API = "https://boards-api.greenhouse.io/v1/boards"
@@ -132,13 +132,9 @@ class GreenhouseAdapter:
         try:
             async with self._client() as client:
                 payload = await self._get(client, f"{_API}/{board}/jobs/{number}")
-        except httpx.HTTPStatusError as exc:
-            code = exc.response.status_code
-            raise ValueError("jd_unavailable" if code == 429 or code >= 500 else "jd_not_found") from None
-        except (TimeoutError, httpx.HTTPError):
-            raise ValueError("jd_unavailable") from None
-        except (ValueError, RecursionError):
-            raise ValueError("jd_not_found") from None
+        except _ERRORS as exc:
+            gone = isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (404, 410)
+            raise ValueError("jd_not_found" if gone else "jd_unavailable") from None
         content = payload.get("content") if isinstance(payload, dict) else None
         raw = html.unescape(content) if isinstance(content, str) else None
         if not (text := sanitize_description(raw, max_bytes=131_072)):

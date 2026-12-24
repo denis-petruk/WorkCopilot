@@ -15,7 +15,9 @@ from patchright.async_api import TimeoutError as BrowserTimeoutError
 from patchright.async_api import async_playwright as start_runtime
 
 from job_automation.forms.domain.page import FormField, PageSnapshot, detect_challenge
+from job_automation.forms.domain.profile_answers import match_option
 from job_automation.forms.ports import PageError, PageErrorCode, PageStep
+from job_automation.jobs.domain.policies import normalize_label
 
 _GREENHOUSE_HOST = re.compile(r"(?:job-)?boards(?:\.eu)?\.greenhouse\.io")
 _GREENHOUSE_JOB_PATH = re.compile(r"/[A-Za-z0-9_-]+/jobs/[0-9]+")
@@ -87,7 +89,6 @@ _SNAPSHOT = """() => {
       .flatMap(e => [e.id, ...e.classList]).filter(t => /captcha|challenge|turnstile|cf-/i.test(t)),
     frames: [...document.querySelectorAll('iframe')].filter(shown).map(f => f.src),
     auth: [...document.querySelectorAll('input[type=password],input[autocomplete=one-time-code]')].some(shown),
-    url: location.href,
   };
 }""".replace("__MAX_TEXT__", str(_MAX_TEXT)).replace("__SHOWN__", _SHOWN)
 _PROBE_TIMEOUT_MS = 1500
@@ -99,23 +100,11 @@ _DONE_URL = re.compile(r"confirm|thank", re.IGNORECASE)
 T = TypeVar("T")
 
 
-def _norm(text: str) -> str:
-    return " ".join(text.casefold().split())
-
-
 def _same_place(wanted: str, offered: list[str]) -> int | None:
     """The one suggestion for this city in this country; none or several leaves it open."""
-    city, *_, country = [_norm(part) for part in wanted.split(",")]
+    city, *_, country = [normalize_label(part) for part in wanted.split(",")]
     hits = [i for i, text in enumerate(offered) if text.startswith(f"{city},") and text.endswith(country)]
     return hits[0] if len(hits) == 1 else None
-
-
-def _unique_option(wanted: str, offered: list[str]) -> int | None:
-    """The first exact match, else the only option that starts with the wanted text."""
-    if wanted in offered:
-        return offered.index(wanted)
-    prefix = [i for i, text in enumerate(offered) if text.startswith(wanted)]
-    return prefix[0] if len(prefix) == 1 else None
 
 
 def _shows_choice(shown: str, chosen: str) -> bool:
@@ -223,7 +212,7 @@ class ChromePage:
             fields.append(FormField(**{**row, "options": tuple(row["options"])}))
         return PageSnapshot(
             fields=tuple(fields), frames=frames, markers=markers,
-            auth=raw["auth"], url=raw["url"],
+            auth=raw["auth"],
         )  # fmt: skip
 
     async def _options(self, field_id: str) -> tuple[str, ...]:
@@ -268,7 +257,7 @@ class ChromePage:
     async def _select_combobox(self, target: Locator, field_id: str, value: str) -> None:
         """Choose the matching option and check it stuck; else leave the box empty."""
         shown = await _guard(target.evaluate(_SHOWN), "fill", field_id)
-        if _norm(shown) == _norm(value):
+        if normalize_label(shown) == normalize_label(value):
             self._picked[field_id] = (value, shown)
             return
         self._picked.pop(field_id, None)
@@ -283,19 +272,18 @@ class ChromePage:
         self._check_destination("fill")
         await _guard(target.click(timeout=_SELECT_TIMEOUT_MS), "fill", field_id)
         texts = await self._type_and_read(target, field_id, value, _SELECT_TIMEOUT_MS)
-        normed = [_norm(text) for text in texts]
-        hit = _unique_option(_norm(value), normed)
+        found = match_option(value, texts)
+        hit = texts.index(found) if found else None
         if hit is None and "," in value:  # a place box: it suggests for the city name only
             texts = await self._type_and_read(target, field_id, value.split(",")[0].strip(), _PLACE_TIMEOUT_MS)
-            normed = [_norm(text) for text in texts]
-            hit = _same_place(value, normed)
+            hit = _same_place(value, [normalize_label(text) for text in texts])
         if hit is None:
             return "option_not_found"
         options = await self._listbox(target, field_id)
         self._check_destination("fill")
         await _guard(options.nth(hit).click(timeout=_SELECT_TIMEOUT_MS), "fill", field_id)
         shown = await _guard(target.evaluate(_SHOWN), "fill", field_id)
-        if not _shows_choice(_norm(shown), normed[hit]):
+        if not _shows_choice(normalize_label(shown), normalize_label(texts[hit])):
             return "option_not_selected"
         self._picked[field_id] = (value, shown)
         return None
@@ -342,7 +330,7 @@ class ChromePage:
 
     async def _done_lines(self) -> frozenset[str]:
         body = await _guard(self.page.inner_text("body"), "snapshot")
-        return frozenset(_norm(line) for line in body.splitlines() if _DONE.search(line))
+        return frozenset(normalize_label(line) for line in body.splitlines() if _DONE.search(line))
 
     async def submitted(self) -> bool:
         """Whether a confirmation shows that was not there before the click. A closed page is an error, not "no"."""

@@ -29,16 +29,12 @@ def _months(positions: Sequence[Position], today: date) -> int | None:
     return total
 
 
-def total_experience_months(candidate: Candidate, *, reference_date: date) -> int | None:
-    return _months([p for employer in candidate.employment for p in employer.positions], reference_date)
-
-
 def facts_for_matching(candidate: Candidate, today: date) -> list[str]:
     facts = []
     for position in (p for employer in candidate.employment for p in employer.positions):
         months = _months([position], today)
         facts.append(f"Held: {position.title}" + (f", about {round(months / 12)} years" if months is not None else ""))
-    total = total_experience_months(candidate, reference_date=today)
+    total = _months([p for employer in candidate.employment for p in employer.positions], today)
     facts += [f"All work together: about {round(total / 12)} years"] if total is not None else []
     for school in candidate.education:
         name = ", ".join(dict.fromkeys(p for p in (school.credential, school.program) if p))

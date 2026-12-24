@@ -6,11 +6,10 @@ from typing import Any
 
 from langgraph.types import interrupt
 
-from job_automation.orchestration.run_context import RunContext, ends_this_job
+from job_automation.orchestration.run_context import RunContext
 from job_automation.orchestration.run_edges import RunState
 
 
-@ends_this_job("docs")
 async def write(run: RunContext, state: RunState) -> dict[str, Any]:
     """Both documents for the best posting left."""
     item = run.jobs[state["ranked"][0]]

@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
 
-from job_automation.shared.errors import PathTraversalError, PersistenceError, SchemaVersionMismatchError
+from job_automation.shared.errors import PersistenceError
 
 _MIGRATIONS = (
     "0001_stage1_candidate_intake.sql", "0002_stage2_skill_catalog.sql", "0003_stage3_job_search.sql",
@@ -26,13 +26,13 @@ def private_directory(path: Path) -> None:
     """Create a directory owned by the current user without following symlinks."""
     try:
         if path.absolute() != path.resolve():
-            raise PathTraversalError("storage:unsafe_directory")
+            raise PersistenceError("storage:unsafe_directory")
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
         info = path.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
-            raise PathTraversalError("storage:unsafe_directory")
+            raise PersistenceError("storage:unsafe_directory")
     except (OSError, RuntimeError, ValueError):
-        raise PathTraversalError("storage:invalid_directory") from None
+        raise PersistenceError("storage:invalid_directory") from None
 
 
 def require_private_file(info: os.stat_result) -> None:
@@ -42,7 +42,7 @@ def require_private_file(info: os.stat_result) -> None:
         or info.st_nlink != 1
         or info.st_mode & 0o077
     ):
-        raise PathTraversalError("storage:unsafe_private_file")
+        raise PersistenceError("storage:unsafe_private_file")
 
 
 def write_private(path: Path, raw: bytes) -> None:
@@ -70,7 +70,7 @@ class SQLiteDatabase:
         try:
             descriptor = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         except OSError:
-            raise PathTraversalError("sqlite:unsafe_database_file") from None
+            raise PersistenceError("sqlite:unsafe_database_file") from None
         try:
             require_private_file(os.fstat(descriptor))
         finally:
@@ -86,7 +86,7 @@ class SQLiteDatabase:
             except FileNotFoundError:
                 continue
             except OSError:
-                raise PathTraversalError("sqlite:unsafe_sidecar") from None
+                raise PersistenceError("sqlite:unsafe_sidecar") from None
 
         connection = sqlite3.connect(self.path, timeout=_BUSY_S, isolation_level=None)
         try:
@@ -123,8 +123,7 @@ class SQLiteDatabase:
             }
             expected = tuple(enumerate(_MIGRATIONS, start=1))
             if existing != dict(expected[:len(existing)]):
-                raise SchemaVersionMismatchError("sqlite:unsupported_migration_history")
-            applied = []
+                raise PersistenceError("sqlite:unsupported_migration_history")
             for version, name in expected[len(existing):]:
                 sql = files(__package__).joinpath("migrations", name).read_text(encoding="utf-8")
                 statement = ""
@@ -133,13 +132,10 @@ class SQLiteDatabase:
                     if sqlite3.complete_statement(statement):
                         connection.execute(statement)
                         statement = ""
-                if statement.strip():
-                    raise PersistenceError("sqlite:incomplete_migration")
                 connection.execute(
                     "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
                     (version, name, datetime.now(UTC).isoformat()),
                 )
-                applied.append(version)
-            return tuple(applied)
+            return tuple(version for version, _ in expected[len(existing):])
 
 

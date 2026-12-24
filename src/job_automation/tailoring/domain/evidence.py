@@ -31,7 +31,7 @@ _MAX_POSITIONS: Final = 4
 _MAX_PROJECTS: Final = 2
 _MAX_SKILLS, _SKILL_LINES = 30, 5
 _POSTING_CAP: Final = 2_200
-_FACTS_CAP: Final = 9_000
+_MAX_LINES: Final = 12  # of one job
 MONTHS: Final = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _NEGATED: Final = re.compile(r"\b(?:not|never|without|no)\b|n['’]t\b", re.IGNORECASE)
 _SENTENCES: Final = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9])")
@@ -87,20 +87,14 @@ def posting_text(job: Job) -> str:
 
 
 def writer_facts(evidence: TailoringFacts) -> tuple[str, tuple[Fact, ...]]:
-    """The numbered facts as the writer reads them. When they are too long, the last lines of the oldest jobs go."""
-    rows = [(i, h) for i, p in enumerate(evidence.positions) for h in p.highlights if not negated(h)]
+    """The numbered facts as the writer reads them."""
+    rows = [(i, h) for i, p in enumerate(evidence.positions) for h in p.highlights[:_MAX_LINES] if not negated(h)]
     others = [f"Project {p.name}: {line}" for p in evidence.projects for line in p.highlights]
     others += [f"Certificate: {c}" for c in evidence.certifications]
     others += [f"Coursework: {c}" for c in evidence.coursework]
     others += [f"Summary: {evidence.summary}"] if evidence.summary else []
     others = [line for line in others if not negated(line)]
     skills = f"Skills: {', '.join(line.partition(': ')[2] for line in evidence.skill_lines)}"
-    room = _FACTS_CAP - len("\n".join((skills, *others)))
-    while sum(len(text) for _, text in rows) > room:
-        spare = [n for n in range(1, len(rows)) if rows[n - 1][0] == rows[n][0]]  # every job keeps one
-        if not spare:
-            break
-        del rows[spare[-1]]
     facts = [Fact(f"F{n}", text, i) for n, (i, text) in enumerate(rows, 1)]
     facts += [Fact(f"F{n}", text, None) for n, text in enumerate(others, len(rows) + 1)]
     out: list[str] = []

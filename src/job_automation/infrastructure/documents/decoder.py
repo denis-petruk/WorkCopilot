@@ -95,10 +95,7 @@ def _is_written_out(uri: str, text: str) -> bool:
 
 class LocalDocumentDecoder:
     def __init__(self, *, max_bytes: int, max_pages: int) -> None:
-        if max_bytes < 1 or max_pages < 1:
-            raise ValueError("decode limits must be positive")
-        self.max_bytes = max_bytes
-        self.max_pages = max_pages
+        self.max_bytes, self.max_pages = max_bytes, max_pages
 
     def _pdf(self, raw_bytes: bytes) -> str:
         """Every page's text, then the links its annotations carry. An image-only page needs OCR."""

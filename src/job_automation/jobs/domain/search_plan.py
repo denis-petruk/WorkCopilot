@@ -54,3 +54,13 @@ class SearchPlan:
 def plan_from_titles(titles: Sequence[str], level: str | None = None) -> SearchPlan:
     phrases = tuple(dict.fromkeys(filter(None, map(_phrase, titles))))
     return SearchPlan(phrases, _ANY_LEVEL if level is None else LEVELS[level])
+
+
+@dataclass(frozen=True, slots=True)
+class SearchQuery:
+    """What one search looks for."""
+
+    plan: SearchPlan
+    country_code: str
+    region: str | None = None
+    city: str | None = None

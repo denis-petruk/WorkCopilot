@@ -9,7 +9,7 @@ from typing import Final, TypeVar
 from pydantic import BaseModel
 
 from job_automation.shared.llm import (
-    LLMContextOverflow,
+    LLMError,
     LLMMessage,
     LLMPort,
     LLMRequest,
@@ -37,7 +37,7 @@ def room_for_answer(messages: Sequence[LLMMessage], most: int) -> int:
     """The tokens left for the answer, at 3.5 characters a token; too few is an error before anything is sent."""
     left = CONTEXT - _SPARE - sum(int(len(message.content) / 3.5) + 2 for message in messages)
     if left < min(most, _SPARE):
-        raise LLMContextOverflow("llm:context_budget_insufficient")
+        raise LLMError("llm:context_budget_insufficient")
     return min(most, left)
 
 

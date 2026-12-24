@@ -29,7 +29,7 @@ class _Port:
         if self.error:
             raise self.error
         return LLMResult(
-            parsed=_Out(), model_name=_SECRET,
+            parsed=_Out(),
             prompt_tokens=50, completion_tokens=20,
         )
 

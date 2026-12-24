@@ -9,15 +9,12 @@ import httpx
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from job_automation.shared.llm import (
-    LLMContextOverflow,
     LLMError,
     LLMPort,
     LLMRequest,
     LLMResult,
     LLMSchemaError,
-    LLMTimeout,
     LLMUnavailable,
-    LLMUnsupportedCapability,
     ModelRole,
 )
 
@@ -46,17 +43,10 @@ def _strict_schema(node: object) -> Any:
     return out
 
 
-def _http_error(response: httpx.Response, role: ModelRole) -> LLMError:
-    """The provider's own words are only searched, never repeated: they may echo the request."""
-    status = response.status_code
-    if status == 404:
-        return LLMUnsupportedCapability(f"{role} model is unavailable in nvidia")
-    if status == 429 or status >= 500:
-        return LLMUnavailable(f"nvidia returned error status {status}")
-    said = response.text.casefold()
-    if any(token in said for token in ("context length", "maximum context", "too many tokens", "context_length")):
-        return LLMContextOverflow("nvidia request exceeded context window")
-    return LLMError(f"nvidia returned error status {status}")
+def _refused(status: int) -> LLMError:
+    """The provider's own words are never repeated: they may echo the request."""
+    busy = status == 429 or status >= 500
+    return (LLMUnavailable if busy else LLMError)(f"llm:nvidia_status_{status}")
 
 
 def _content(body: object) -> str:
@@ -92,11 +82,6 @@ def _parse(body: object, schema: type[BaseModel], *, writer: bool) -> BaseModel:
     raise LLMSchemaError(reason)
 
 
-def _count(usage: dict[str, Any], key: str) -> int:
-    value = usage.get(key)
-    return value if type(value) is int and value >= 0 else 0
-
-
 class NvidiaLLMAdapter(LLMPort):
     """NVIDIA Build ``/chat/completions`` over httpx."""
 
@@ -111,10 +96,10 @@ class NvidiaLLMAdapter(LLMPort):
         """The writer gets a JSON object with the shape in its instructions; the others a strict schema."""
         settings, writer = self._settings, self._role == "MODEL_WRITER"
         if request.model_role != self._role:
-            raise LLMUnsupportedCapability(f"adapter role {self._role} cannot serve {request.model_role}")
+            raise LLMError("llm:wrong_role")
         model = settings.effective_model_name(self._role)
         if not model:
-            raise LLMUnsupportedCapability("nvidia model is not configured")
+            raise LLMError("llm:no_model")
         messages = [{"role": m.role, "content": m.content} for m in request.messages]
         payload: dict[str, Any] = {
             "model": model,
@@ -131,33 +116,30 @@ class NvidiaLLMAdapter(LLMPort):
             payload["response_format"] = {"type": "json_schema", "json_schema": named}
             return payload
         hint = "Respond with a single valid JSON object matching this schema: " + json.dumps(shape, ensure_ascii=False)
-        if messages and messages[0]["role"] == "system":
-            messages[0]["content"] += "\n\n" + hint
-        else:
-            messages.insert(0, {"role": "system", "content": hint})
+        messages[0]["content"] += "\n\n" + hint
         payload["response_format"] = {"type": "json_object"}
         return payload
 
     async def _post(self, payload: dict[str, Any], timeout_s: float) -> httpx.Response:
         key = self._settings.nvidia_api_key.get_secret_value().strip()
         if not key:
-            raise LLMUnsupportedCapability("nvidia API key is not configured")
+            raise LLMError("llm:no_key")
         url = self._settings.nvidia_base_url.strip().rstrip("/") + "/chat/completions"
         failure: LLMError
         try:
             async with httpx.AsyncClient(timeout=timeout_s, transport=self._async_transport) as client:
                 return await client.post(url, headers={"Authorization": f"Bearer {key}"}, json=payload)
         except (TimeoutError, httpx.TimeoutException):
-            failure = LLMTimeout("nvidia request timed out")
+            failure = LLMError("llm:timed_out")
         except (httpx.HTTPError, OSError):
-            failure = LLMUnavailable("nvidia endpoint could not be reached")
+            failure = LLMUnavailable("llm:not_reached")
         raise failure  # raised outside the handler so no vendor exception is chained
 
     async def invoke(self, request: LLMRequest, schema: type[BaseModel]) -> LLMResult:
         payload = self._payload(request, schema)
         response = await self._post(payload, request.timeout_s)
         if response.status_code >= 400:
-            raise _http_error(response, self._role)
+            raise _refused(response.status_code)
         try:
             body = response.json()
         except ValueError:
@@ -165,6 +147,6 @@ class NvidiaLLMAdapter(LLMPort):
         usage = body.get("usage") if isinstance(body, dict) else None
         usage = usage if isinstance(usage, dict) else {}
         return LLMResult(
-            parsed=_parse(body, schema, writer=self._role == "MODEL_WRITER"), model_name=payload["model"],
-            prompt_tokens=_count(usage, "prompt_tokens"), completion_tokens=_count(usage, "completion_tokens"),
+            parsed=_parse(body, schema, writer=self._role == "MODEL_WRITER"),
+            prompt_tokens=usage.get("prompt_tokens") or 0, completion_tokens=usage.get("completion_tokens") or 0,
         )

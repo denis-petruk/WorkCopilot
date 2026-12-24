@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from job_automation.candidate.application.service import replace_resume
 from job_automation.candidate.domain.models import (
     ApplicationProfile,
     Candidate,
@@ -15,7 +16,6 @@ from job_automation.candidate.domain.models import (
     Project,
     WorkAuthorization,
 )
-from job_automation.candidate.domain.review import replace_resume
 from job_automation.entrypoints.bootstrap import build_intake_container
 from job_automation.entrypoints.config import AppSettings
 from job_automation.shared.errors import CandidateNotReadyError, SendReviewRequiredError

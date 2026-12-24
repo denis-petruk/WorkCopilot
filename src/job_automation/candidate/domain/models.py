@@ -7,7 +7,6 @@ from datetime import datetime
 from typing import Annotated, Final, Literal, Self
 from urllib.parse import urlparse
 
-import pycountry
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from job_automation.candidate.domain.dates import EducationEndStatus, PartialDateStr, in_order
@@ -69,24 +68,14 @@ class WorkAuthorization(CandidateModel):
     source: Literal["human_confirmed", "resume_default"] = "human_confirmed"
     confirmed_at: datetime
 
-    @field_validator("country_code")
-    @classmethod
-    def _iso_country(cls, value: str) -> str:
-        code = value.strip().upper()
-        if pycountry.countries.get(alpha_2=code) is None:
-            raise CandidateInvariantError("work_authorization.country_code:invalid_iso_code")
-        return code
-
 
 class ApplicationProfile(CandidateModel):
     work_authorizations: list[WorkAuthorization] = Field(default_factory=list)
 
-    @field_validator("work_authorizations")
-    @classmethod
-    def _country_scope(cls, value: list[WorkAuthorization]) -> list[WorkAuthorization]:
-        if len({entry.country_code for entry in value}) != len(value):
-            raise CandidateInvariantError("application_profile.work_authorizations:duplicate_country")
-        return value
+    @property
+    def confirmed(self) -> list[WorkAuthorization]:
+        """The owner's own answers. ``resume_default`` entries, which older versions suggested, are never used."""
+        return [entry for entry in self.work_authorizations if entry.source == "human_confirmed"]
 
 
 class Link(CandidateModel):
