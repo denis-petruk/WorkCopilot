@@ -15,7 +15,7 @@ WorkCopilot runs on your computer and does the repetitive part of applying for j
 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Google Chrome](https://www.google.com/chrome/).
 2. On GitHub, choose **Code > Download ZIP** and unpack it.
 3. Double-click `Start WorkCopilot.command` on macOS or `start-workcopilot.sh` on Linux. On Windows, `Start WorkCopilot.bat` runs it inside [WSL](https://learn.microsoft.com/windows/wsl/install).
-4. A page opens in your browser. Paste a free key from [build.nvidia.com](https://build.nvidia.com), upload your résumé, check your contacts, fill in your city, answer two questions about working in your country, and press **Find me jobs**.
+4. A page opens in your browser. Paste a free key from [build.nvidia.com](https://build.nvidia.com), upload your résumé, check your contacts, fill in your city and country, and press **Find me jobs**.
 
 Each job then stops twice: you read the documents, and you press Submit. **Stop here** works at any time. Filling a form can send what is typed, and your résumé, to the employer before you click Submit.
 
@@ -153,6 +153,7 @@ Full numbers: [latest results](evals/results/latest.md). Method and limits: [eva
 - **Some false sentences pass the truth check.** 34 of 821 invented claims did when I last ran that set. Most swap words inside one true fact.
 - **Letters can be plain.** Code checks them against the profile, but no grader says whether they are convincing.
 - **The evaluation set is small,** and I labelled it myself.
+- **The free NVIDIA key limits the speed.** NVIDIA counts the requests of a key and refuses more for a while when there are too many. Then the search gets slow, or stops after one pause of five minutes. The app cannot get around this. [What to expect](docs/runbook.md#the-limit-of-the-free-key).
 - **Greenhouse is the only job site** and NVIDIA Build the only model provider. There is no fully local mode, so your work history does leave your computer.
 - **A model now says which required skills my profile shows.** Code checks that the words it quotes are really in the profile, not that they prove the skill.
 

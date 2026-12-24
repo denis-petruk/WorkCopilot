@@ -41,9 +41,19 @@ The page says why in a sentence. A skipped job is recorded, so you see it once.
 | You said you did not send it | Not offered again |
 | The posting could not be read | Tried again in a later search |
 
+## The limit of the free key
+
+The app runs on a free NVIDIA key, and that key has a request limit. This is a limit of the free option, not a fault in the app, and no setting removes it.
+
+- **How it shows:** NVIDIA answers "too many requests" (HTTP 429). The app waits at least 15 seconds and asks once more. If NVIDIA is still busy, the search pauses once for five minutes, and then it ends. No job is lost.
+- **What I saw:** on 2026-12-23 the refusals began after about 150 requests in a row. After that, a pause of ten minutes was enough for only about ten more forms. These are my own observations. I did not find out how NVIDIA counts.
+- **What it costs:** without refusals, a form takes about 13 seconds of model time. While NVIDIA was refusing, one form in ten took more than 34 seconds.
+- **What uses it up:** each posting, each pair of documents and each form costs at least one request. Everything that uses the same key shares the limit, also tests and a second copy of the app.
+- **What helps:** run one thing at a time, and search again later.
+
 ## When something fails
 
-- **NVIDIA or a job board is busy.** Each request is retried once, after the wait the service asks for. Then the search pauses five minutes once. If that does not help it ends, and no job is lost.
+- **NVIDIA or a job board is busy.** With NVIDIA it is mostly [the limit of the free key](#the-limit-of-the-free-key). Each request is retried once, after the wait the service asks for. Then the search pauses five minutes once. If that does not help it ends, and no job is lost.
 - **"NVIDIA didn't answer"** while a résumé is read: try again in a few minutes. Your upload is still there.
 - **"Already running"**: another window is searching. Only one search runs at a time.
 - **The app crashed.** Start it again. The job it was on starts over, unless it was already at Submit.
