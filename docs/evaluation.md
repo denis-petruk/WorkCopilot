@@ -145,6 +145,25 @@ On 2026-12-22 I compared three Nemotron models on NVIDIA Build, on the same fict
 
 **These figures predate the current truth check.** Since then code no longer fills a letter or résumé with profile lines, and a job whose documents fail twice is skipped. The live comparison has not been repeated.
 
+## Reading the résumé: one request or three
+
+On 2026-12-24 I compared two ways to read a long résumé, because loading mine takes more than a minute. The résumé in the test is invented: 5 jobs, 9 projects, 82 bullets. The model is the 120B one. The app uses one request. The three requests are a trial outside the app: jobs, projects and the rest, sent at the same time, each with only its own text.
+
+| | One request (now) | Three requests (trial) |
+| --- | --- | --- |
+| Time | 62 and 63 s | 29 and 59 s, a third try was refused (HTTP 429) |
+| Tokens in / out | 5,620 / 4,097 | 8,422 / 4,094 |
+| Jobs, projects, bullets, skills found | all | all |
+| Lines of code | 60 | about 100, estimated |
+| Price | $0.0029 | $0.0033 |
+
+For my own résumé, one request took 81 and 87 seconds, with 5,691 tokens in and 5,696 out. That is $0.0037. Three requests would cost about $0.0041 and take about 40 seconds. Both numbers for three requests are estimates.
+
+- **Price:** my NVIDIA key is free, so I pay nothing today. The prices are for the same model at DeepInfra and Together AI, $0.15 for a million tokens in and $0.50 out, [as listed on 2026-12-22](https://getdeploying.com/llms/nemotron-3.5-super-vl-120b-a12b).
+- **Why it is slow:** the model writes the whole résumé again, about 65 tokens a second. The time depends on what it writes, not on what it reads.
+- **The risk:** when each request saw the whole résumé, the part with the skills ran on until its limit in all three tries. They took 114 seconds, 131 seconds, and one failed. With only its own text this did not happen, in two tries.
+- **The limit of the free key:** three requests at once use it up faster.
+
 ## Where a better number is not better quality
 
 **Letter length.** I lowered the minimum from 170 words to 90, then to 60. The length check uses the app's own limit, so this explains part of the improvement in every figure that depends on length. For length itself it can explain all of it: the eight baseline letters had 86 to 312 words, so each of them would pass today's limit unchanged. I lowered it because short, true letters were being padded. Do not read the length figure, or the share of drafts stopped by the gate, as proof of better writing.
