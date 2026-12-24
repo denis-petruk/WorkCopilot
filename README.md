@@ -15,7 +15,7 @@ WorkCopilot runs on your computer and does the repetitive part of applying for j
 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Google Chrome](https://www.google.com/chrome/).
 2. On GitHub, choose **Code > Download ZIP** and unpack it.
 3. Double-click `Start WorkCopilot.command` on macOS or `start-workcopilot.sh` on Linux. On Windows, `Start WorkCopilot.bat` runs it inside [WSL](https://learn.microsoft.com/windows/wsl/install).
-4. A page opens in your browser. Paste a free key from [build.nvidia.com](https://build.nvidia.com), upload your résumé, check your contacts, answer two questions about working in your country, and press **Find me jobs**.
+4. A page opens in your browser. Paste a free key from [build.nvidia.com](https://build.nvidia.com), upload your résumé, check your contacts, fill in your city, answer two questions about working in your country, and press **Find me jobs**.
 
 Each job then stops twice: you read the documents, and you press Submit. **Stop here** works at any time. Filling a form can send what is typed, and your résumé, to the employer before you click Submit.
 
@@ -38,20 +38,20 @@ uv sync --locked --extra test --extra browser
 .venv/bin/python -m job_automation                           # opens the local page
 ```
 
-`job_automation` is the name of the Python package inside WorkCopilot. The only other command is `reset`, which archives your profile and history. Settings are optional and listed in [.env.example](.env.example). The [runbook](docs/runbook.md) covers the rest.
+`job_automation` is the name of the Python package inside WorkCopilot. Settings are optional and listed in [.env.example](.env.example). The [runbook](docs/runbook.md) covers the rest.
 
 ## How it works
 
 ```mermaid
 flowchart TD
-    A["Résumé: name, contacts and work lines read"]:::code --> A2["Check contacts, answer two questions"]:::person
+    A["Type your name, résumé lines sorted"]:::code --> A2["Check contacts, answer two questions"]:::person
     A2 --> B["Read work history and skills"]:::model
     B --> D["Search boards, drop postings that cannot fit"]:::code
-    D --> E["Read the job description"]:::model
-    E --> F["Decide eligibility, rank"]:::code
+    D --> E["Read the job description, compare with the profile"]:::model
+    E --> F["Check the proof and the legal limits, rank"]:::code
     F --> G["Write résumé bullets and letter"]:::model
     G --> H["Drop what no fact supports"]:::code
-    H --> I["Approve, rewrite or skip"]:::person
+    H --> I["Use both or skip"]:::person
     I --> J["Fill names, contacts and legal answers"]:::code
     J --> K["Draft the open questions"]:::model
     K --> L["Check the listed answers, click Submit"]:::person
@@ -83,13 +83,13 @@ I do both because I do not trust one filter. In a test with 163 invented lines m
 I ask one question about every field: who can know the answer?
 
 1. **Code** fills what your profile already says: name, contacts, address, work permit, school, current job.
-2. **Code** also follows my own rules. If the résumé does not say I worked there, the answer is "No". A pay question gets the top of the posted range. "I have read your privacy policy" gets "Yes".
-3. **A model** gets the rest in one request. The small one picks from the options, and code refuses anything that is not on the list. The larger one is used when something has to be written.
+2. **Code** also follows my own rules. If the résumé does not say I worked there, the answer is "No". "I have read your privacy policy" gets "Yes".
+3. **A model** gets the rest in one request. The larger one picks from the options or writes, and code refuses anything that is not on the list. It also gives the pay: the top of the posted range for my country, or its own estimate.
 4. **You** get what binds you: "I certify that this is true", arbitration, a work permit for a country your profile does not mention.
 
 Before Submit the app lists the model's answers and the ones that come from my rules. Read that list. These are my rules, so if you use the app, check that they are true for you too.
 
-I took the public questions of 43 real forms and ran the rules on them without sending anything. They hold 336 required fields. Code answers 268, a model is asked 51, and 17 stay with me. A few hours earlier 36 did.
+I took the public questions of 43 real forms and ran the rules on them without sending anything. They hold 336 required fields. Code answers 268, a model is asked 51, and 17 stay with me. A few hours earlier 36 did. Since then I moved more of the 268 to the model, and I have not counted again.
 
 ## How I evaluate the agent
 
@@ -120,7 +120,7 @@ The first run failed three safety checks. I kept [that baseline](evals/results/b
 | Postings wrongly judged eligible | 2 of 32 | 0 of 54 in each run |
 | Right postings wrongly skipped | 2 of 32 | 0 of 54 in each run |
 
-Every pass mark was met in 155 live requests on 2026-12-23. I changed the form rules after that run, so it does not cover them. The test set grew between the two columns, so this is not a like-for-like comparison. I also know these postings by now, so attacks written separately by a model say more: of 821 invented false claims, 34 still get past the truth check, and it costs about half of the reworded true ones. The privacy attack is under [why I mask](#why-i-mask-personal-data), and the rest is in the [evaluation](docs/evaluation.md) and the [changelog](CHANGELOG.md).
+Every pass mark was met in 155 live requests on 2026-12-23. I changed the matching, the forms and much of the code after that run, so it does not cover them. The test set grew between the two columns, so this is not a like-for-like comparison. I also know these postings by now, so attacks written separately by a model say more: of 821 invented false claims, 34 got past the truth check before I made it shorter, and it costs about half of the reworded true ones. The privacy attack is under [why I mask](#why-i-mask-personal-data), and the rest is in the [evaluation](docs/evaluation.md) and the [changelog](CHANGELOG.md).
 
 <!-- /results -->
 
@@ -134,7 +134,7 @@ Full numbers: [latest results](evals/results/latest.md). Method and limits: [eva
 | --- | --- | --- |
 | A model could work on a form in a loop of tool calls | Code answers what is known, and one request per page covers the rest | The same input gives the same answer, and less can go wrong |
 | The contact header went out with the résumé | Only work lines go out, and a guard masks the rest | The evaluation found personal data 30 times before, and 0 times now |
-| One model did everything | A small model reads and picks, a larger one writes | The small one read required years better, the larger one invented less |
+| One model did everything | A small model reads postings, a larger one reads the résumé and writes | The small one read required years better, the larger one invented less |
 | Code filled the gaps in a letter with lines from the profile | Code drops what no fact supports and adds nothing | It reads less like a list, and 57 pairs of documents held 0 invented claims |
 | Every unknown field waited for me | My rules answer the simple ones | 36 open fields became 17 of 336 |
 | Each round read all 294 boards again | Each board is read once per search | 108 boards answered "too many requests" before, none do now |
@@ -148,11 +148,11 @@ Full numbers: [latest results](evals/results/latest.md). Method and limits: [eva
 - **The evaluation does not grade those answers yet.** It checks that protected fields are safe, not that "3 years" is right. This is what I would build next.
 - **It agrees to privacy policies that nobody has read.** I chose that to save time. Open the link if the policy matters to you, above all one about using AI in an application.
 - **One invented posting is still misread.** The model misses that it asks for Python and Docker, so the job looks like a better match than it is.
-- **Some false sentences pass the truth check.** 34 of 821 invented claims did. Most swap words inside one true fact.
+- **Some false sentences pass the truth check.** 34 of 821 invented claims did when I last ran that set. Most swap words inside one true fact.
 - **Letters can be plain.** Code checks them against the profile, but no grader says whether they are convincing.
 - **The evaluation set is small,** and I labelled it myself.
 - **Greenhouse is the only job site** and NVIDIA Build the only model provider. There is no fully local mode, so your work history does leave your computer.
-- **The skill catalog is mostly software and AI.** For other professions it can miss good jobs.
+- **A model now says which required skills my profile shows.** Code checks that the words it quotes are really in the profile, not that they prove the skill.
 
 I have sent a few real applications with it. On some I still had to fill in a field myself, and one went through with nothing typed by hand. Tests and evaluations never submit an application.
 
@@ -162,7 +162,7 @@ The full list is in [known issues](docs/known-issues.md), and what may come next
 
 ```text
 src/job_automation/
-  candidate/ skills/ jobs/      profile, skill catalog, matching: plain Python rules
+  candidate/ jobs/              profile, privacy, matching: plain Python rules
   tailoring/ forms/             documents, form answers
   orchestration/                the LangGraph graph: seven steps, two stops
   infrastructure/               NVIDIA, SQLite, Chrome, Greenhouse, PDF
@@ -180,7 +180,7 @@ tests/                          offline tests, including import-boundary checks
 | [Responsible AI](docs/responsible-ai.md) | Rules, mechanisms, tests and remaining risk |
 | [Security](docs/security.md) | Data handling in detail |
 | [Runbook](docs/runbook.md) | Starting, stopping and recovery |
-| [The cleanup](docs/cleanup.md) | How the code got to less than half, and what that cost |
+| [The cleanup](docs/cleanup.md) | How the code got to under a quarter, and what that cost |
 | [Changelog](CHANGELOG.md) | The diary of changes, with reasons |
 
 MIT License. See [LICENSE](LICENSE).

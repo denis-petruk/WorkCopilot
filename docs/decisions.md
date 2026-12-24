@@ -45,12 +45,16 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 **Rejected:** Sending the raw page, and one call per section.
 **Costs:** A heading the splitter does not know can hide requirements. The first evaluation found exactly that.
 
+*Changed on 2026-12-23, later:* the model gets the whole posting in one request, without the lines that address a model. Code no longer splits it, adds skills or caches the answer. It still drops every line that is not in the posting.
+
 ## 7. Hard limits first, then coverage
 
 **What:** Country, sponsorship, clearance and years are checked first. Then at least 60% of required skill groups must be met. "A, B or C" counts as one group, and a skill counts once however it is spelled; ways of working (code review, design, human in the loop) are not counted. Countries are the ones the model reads plus the one the board's location names and any the description heads a pay range with; a posting that plainly limits who may take it ("must be authorized to work in", "open only to candidates in") is open in those countries only, whatever the board says. Before the model, a pre-screen on catalog names drops only a clear mismatch (under a third of three or more skills), because that word list is noisier than the model's reading. A posting with no readable required skills is set aside, unless it says itself that none are needed. A master's or PhD listed among the qualifications counts as required, unless the line also accepts a bachelor's.
 **Why:** A flat skill percentage punished people for not knowing every alternative.
 **Rejected:** Fuzzy text similarity, and a weighted score that ranked worse on test cases.
 **Costs:** The skill catalog needs upkeep. It ships about 360 names (`skills/domain/catalog.txt`), mostly software and AI with a smaller set for marketing, design, support, finance and operations. Outside those, only exact wording counts. A held skill also answers the general skill it is an instance of (PyTorch answers machine learning, never the reverse): `>` links hold everywhere, `^` links only decide which jobs are offered and are never given to the résumé, the letter or the truth check. A required line that names no listed skill is reported as "could not check" and never counts as covered.
+
+*Changed on 2026-12-23, later:* the catalog and the pre-screen are gone. For each required skill the model quotes the words of the profile that show it, and code counts the skill only when those words are there. Country, sponsorship and clearance are still compared in code with my own answers. A job that requires a citizenship is always skipped. *Why:* one request replaced about a thousand lines and works outside software too. *Cost:* the reading can differ from day to day.
 
 ## 8. Every bullet cites a fact
 
@@ -98,6 +102,8 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 
 *Changed on 2026-12-23, later:* code does copy the lines of a job when the model returned fewer than the résumé has. They are the person's own words, so nothing is guessed. A second request is limited to 2,048 tokens and 30 seconds.
 
+*Changed on 2026-12-23, last:* the whole résumé is one request, and a broken answer is asked for once more. Code keeps only what the résumé says and fills in nothing. *Why:* a stronger model reads ten of ten résumés well without the help. *Cost:* a line the model leaves out is lost.
+
 *Changed on 2026-12-23:* this replaced at most five calls with a role-scanner fallback.
 
 ## 14. One automatic loop over public Greenhouse boards
@@ -137,7 +143,7 @@ Each entry says what I chose, why, what I rejected and what it costs. The first 
 **What:** Code removes contact details before a request is built. A guard on every model port then masks known identifiers, as a second layer.
 **Why:** The first evaluation found 30 identifiers in outgoing requests, even though a scrubber was already there.
 **Rejected:** The scrubber alone. A guard alone, because then every leak depends on one pattern.
-**Costs:** Loading may have to ask for a name. The guard can mask an employer that shares the owner's surname.
+**Costs:** Loading always asks for a name once. The guard can mask an employer that shares the owner's surname.
 
 ## 19. Graders in code, not a model as judge
 

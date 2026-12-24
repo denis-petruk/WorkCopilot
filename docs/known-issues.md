@@ -4,7 +4,7 @@ Open defects, and defects fixed in code that a live run has not confirmed yet. L
 
 ## How a row is added and closed
 
-- **From the run diary.** Every upload and search round writes an anonymized entry to the private `<app_data_root>/run-diary/` (see `docs/runbook.md`). An issue entry there carries the step, failure code, and source site. When the same issue repeats, or one failure ends a run, add a row here: *did* is the step, *expected* is the outcome that step promises, *actual* is what the diary recorded (code, step, field). Keep the diary's anonymization: a short hash only, no company, job title, URL or personal values.
+- **From a run.** When the same issue repeats, or one failure ends a run, add a row here: *did* is the step, *expected* is the outcome that step promises, *actual* is what the page or the trace showed (code, step, field). Use a short hash only: no company, job title, URL or personal values.
 - **Status** is `open` or `fixed in code, live check pending`. A partial fix stays `open` and is described in the fix column.
 - **Fix.** Whoever fixes an item fills the fix column with a one-line summary and the commit (`—` while nothing is fixed).
 
@@ -15,9 +15,7 @@ Open defects, and defects fixed in code that a live run has not confirmed yet. L
 | R-1 | P1 | Live check | Write documents for three real postings, read only | Each sentence is true and said once | One letter repeated its whole text; two claimed experience the profile does not hold | fixed in code, live check pending | Every sentence must consist of words from a confirmed fact, and each fact is used once (`33db284`, `6ad1310`). The live run used the code before these changes |
 | R-2 | P1 | Live check | Match postings whose required skills were not read | Such a posting is not treated as a full match | Two weak fits scored full coverage | fixed in code, live check pending | The posting is read once more, then set aside (`4683039`) |
 | R-3 | P1 | Writing | Read required skills from postings the app was not tuned on | At least 0.80 are found | 0.71 on average over three held-out runs at `70c291a` | open | Partial: more headings are recognised (`11901e4`) |
-| R-4 | P2 | Matching | Search with a profile outside software | Related skill names are recognised | The catalog shipped 22 names, all from software, so good matches were missed | fixed in code, live check pending | 359 names, deepest in AI and software, with a smaller set for marketing, design, support, finance and operations (`1f2c7e7`) |
 | R-5 | P2 | Polish | Write documents for real postings | Project lines are whole and appear once; skills are kept | Project lines were duplicated and cut off; skills were dropped | open | Not checked again since the live run |
-| R-6 | P3 | Writing | Ask for a rewrite | The new text differs | The model returned the same letter | open | The page now says the text did not change (`7004dc4`) |
 | S-1 | P1 | Live check | `load`, résumé revision and form writing with the NVIDIA provider | No name, contact detail or profile link in a request | The contact header, or an address line the scrubber missed, was sent | fixed in code, live check pending | Only work lines are sent, after the owner has seen them; later requests omit the header, and an egress guard masks known identifiers (`cbe0b88`, `fc301e2`). The live run found 0 identifiers in 120 requests, for one invented résumé. One without section headings has not been checked live |
 | S-2 | P1 | Live check | Fill legal, combined, consent, attestation, salary or radio questions | Confirmed facts only, else the user | Defaults and wrong combined answers; salary got the province; several sensitive labels and checkboxes were open to a model | fixed in code, live check pending | Fail-closed rules; models cannot set checkboxes or radios (`7b9822b`). Salary, an attestation and an office question went to the person in the live run. The combined legal questions have not been checked live |
 | S-3 | P1 | Live check | Model-run sign-in tools and submit detection on a Greenhouse page | No model click sends an application; only a new confirmation counts | A final submit control could be clicked; any visible "thank you" counted | fixed in code, live check pending | Final-page clicks are refused; confirmation must be new (`7b9822b`). Submit detection worked in the live run. The sign-in tools have since been removed |
@@ -70,6 +68,8 @@ Open defects, and defects fixed in code that a live run has not confirmed yet. L
 | F34 | P3 | Later | Render a résumé | A clean header and format | Minor header and format points remain | open | — |
 
 ## Settled on 2026-12-23
+
+- **R-4, related skill names, and R-6, a rewrite that changed nothing:** the skill catalog and the rewrite buttons are gone.
 
 - **A-4, every round reading every board again:** confirmed live. A search widened itself several times, read all 294 boards and none answered HTTP 429.
 

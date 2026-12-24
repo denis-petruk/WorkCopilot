@@ -19,7 +19,7 @@ flowchart TB
 ```
 
 - **Domain** holds the rules: matching, field policy, the truth check on documents. It has no I/O.
-- **Application** services coordinate the rules. They reach the outside only through `Protocol` classes in each package's `ports.py`.
+- **Application** services coordinate the rules. They reach the outside only through `Protocol` classes in `ports.py`.
 - **Infrastructure** implements those protocols.
 - **Entrypoints** start the program. `bootstrap.py` is the only place that connects concrete adapters, so the whole object graph is readable in one file.
 
@@ -28,7 +28,6 @@ flowchart TB
 | Package | Owns |
 | --- | --- |
 | `candidate` | The confirmed profile, reading a résumé, removing personal data |
-| `skills` | A catalog of skills and how they relate, and how much experience the profile proves |
 | `jobs` | The search plan, duplicates, eligibility and ranking |
 | `tailoring` | Choosing evidence, checking the draft against it, rendering the text |
 | `forms` | Which field may be answered by whom, and filling the form up to Submit |
@@ -52,7 +51,6 @@ flowchart TD
     match -->|"none fits"| END
     write --> approve
     write -->|"cannot be written truthfully"| record
-    approve -->|"try again"| write
     approve -->|"use both"| fill
     approve -->|"skip"| record
     fill --> hand_over
@@ -82,11 +80,11 @@ flowchart TD
 
 **State.** `RunState` in `run_edges.py` carries keys, counters and the last answer. Postings, documents and the open page stay in `run_context.py`. The state lives in memory for one round. After a crash the job starts over, unless it was already at Submit.
 
-**Routing.** Every edge is a small pure function in `run_edges.py`, without LangGraph or model imports.
+**Routing.** Every edge is a one-line condition in `run_graph.py`, so the file reads like the picture above.
 
 **Stops.** `approve` and `hand_over` call LangGraph's `interrupt`. The driver puts the question to the person through the `Person` protocol and resumes with the answer.
 
-**Failures.** A step that cannot be done ends that job with a reason, and the search goes on. An outage of the model service ends the round and records nothing against the job.
+**Failures.** A step that cannot be done ends that job with a reason, and the search goes on. `_step` in `run_graph.py` does this in one place. An outage of the model service ends the round and records nothing against the job.
 
 **Never twice.** A posting is recorded as `SUBMIT_UNCONFIRMED` before the person can click. From then on no crash, error or stop offers it again, and neither does a repost of it.
 
@@ -96,7 +94,7 @@ The order of the work is known, so a model has nothing useful to decide there. A
 
 ## The form
 
-`FormService.fill` in `forms/application/service.py` is a plain loop over the pages of a form. On each page it uploads the documents, types what exact rules answer from the profile, and asks the writer model once for all required questions that code recognises as open (see the field policy in [security.md](security.md)). It never goes past a page with an empty required question: the person gets that page, with a list of what is empty.
+`FormService.fill` in `forms/application/service.py` fills one page, because a Greenhouse form has one. It uploads the documents, types what exact rules answer from the profile, and asks the writer model once for the required questions that are left and that a model may answer (see the field policy in [security.md](security.md)). What stays empty is listed for the person.
 
 ## A model request on its way out
 
@@ -113,23 +111,23 @@ flowchart LR
 
 The order matters. The guard sits next to the adapter, so every attempt passes through it. Answers are checked against a Pydantic schema before any rule reads them.
 
-A résumé reading is then checked against the résumé (`candidate/domain/grounding.py`). Each value must be supported by the lines of its own entry, else it is left empty. A place and an employment type must be in the entry's header lines, so a duty that mentions remote work or the next entry's city is not borrowed. Other spellings of a stated value pass: accents, case, line wraps, "ON" for Ontario, "BSc" for Bachelor, "Jan 2024" for 2024-01. Prose may reword a few words but not add a number. The check compares words, so it cannot tell that two stated words were joined into a false claim.
+A résumé reading is then checked against the résumé (`candidate/domain/extraction.py`). A value whose words are not in the text is left empty. The check compares words, so it cannot tell that two stated words were joined into a false claim.
 
-Work is kept small as well. A résumé takes one model call per part, side by side, plus at most one retry: for a broken answer, or one request for each entry the answer left out. Category skill lines are read by code. A posting is read once, and the result is cached by its text and prompt version. A version constant beside each prompt, matcher and renderer must change when its behavior does, or old cached results would hide the change.
+Work is kept small as well. A résumé takes one request, and one more when the answer is broken. A posting takes one request, which says what the job asks for and which words of the profile show each skill. Code then drops every line that is not in the posting and every proof that is not in the profile. A version constant beside each prompt must change when its behavior does, so that skipped jobs are looked at again.
 
 ## Where the main steps live
 
 | Step | Code |
 | --- | --- |
-| Read contacts and the name, and list unused lines | `candidate/domain/contacts.py` |
+| Sort résumé lines into sent and kept | `candidate/domain/contact_block.py` |
 | Remove contact details from a résumé | `candidate/domain/identity.py`, `candidate/domain/privacy.py` |
 | Build the search from the profile | `jobs/domain/search_plan.py` |
 | List boards and fetch descriptions | `infrastructure/search/greenhouse.py` |
-| Split a posting and read its requirements | `infrastructure/llm/job_inference.py` |
-| Decide eligibility and rank | `jobs/domain/policies.py` |
+| Read a posting and compare it with the profile | `infrastructure/llm/job_reader.py` |
+| Decide eligibility and rank | `jobs/application/pipeline.py`, `jobs/domain/policies.py` |
 | Check what the model wrote | `tailoring/domain/truth.py`; the facts it is checked against: `tailoring/domain/evidence.py` |
 | Decide who may answer a field | `forms/domain/fill.py`, `forms/domain/profile_answers.py` |
 | Mask outgoing requests | `shared/egress.py` |
 | Serve the local page | `entrypoints/web.py`, `entrypoints/_web_run.py`, `entrypoints/_owner.py` |
 
-Everything personal lives in a private data folder outside the repository: SQLite in WAL mode, the PDFs, the Chrome profile and the traces. See [security](security.md).
+Everything personal lives in a private data folder outside the repository: SQLite, the PDFs, the Chrome profile and the traces. See [security](security.md).

@@ -1,48 +1,59 @@
 # The cleanup, measured
 
-I wanted a third of the code. The first pass kept every feature and saved almost nothing: there was little copy-paste, because most of the app was rules. So on the second pass I decided what the app does *not* need to do. That got it to 44%.
+I wanted a third of the code. The first pass kept every feature and saved almost nothing: there was little copy-paste, because most of the app was rules. So on the second pass I decided what the app does *not* need to do. That got it to 44%. On the third pass I let the model decide more, and it is now 22%.
 
 | Python only | Before (`3fb3b17`) | First pass, 2026-12-22 | Now, 2026-12-23 |
 |---|---|---|---|
-| App lines | 35,690 | 34,248 | **15,851** |
-| Test lines | 19,728 | 14,953 | **11,761** |
-| App files | 145 | 145 | 113 |
+| App lines | 35,690 | 34,248 | **7,965** |
+| Test lines | 19,728 | 14,953 | **8,825** |
+| App files | 145 | 145 | 87 |
 | Functions too tangled to follow (complexity over 20) | 87 | 0 | 0 |
-| Worst function | 82 | 20 | 20 |
+| Worst function | 82 | 20 | 10 |
 | Functions longer than 60 lines | 47 | 0 | 1 |
-| Longest function, in lines | 376 | 59 | 66 |
+| Longest function, in lines | 376 | 59 | 63 |
 | Lint and type rules switched off in the app | 25 | 15 | 6 |
 
 Complexity counts the paths through a function. No line got longer to make these numbers look better: the limit is still 120 characters, and the linter enforces it.
 
 ## What went
 
-- **Features v1 does not need:** Ollama, Groq, mail codes, site sign-in, the terminal menu and all commands but `reset`, merging a new résumé into the old one, upgrades of old profiles.
+- **Features v1 does not need:** Ollama, Groq, mail codes, site sign-in, the terminal menu and its commands, merging a new résumé into the old one, upgrades of old profiles.
 - **Old code that could click Submit.** Nothing called it any more. It should not have been there.
 - **Questions during a run,** and everything that parked a job and picked it up after an answer.
 - **Fallbacks.** A step that fails skips the job and says why.
 
 ## The third pass
 
-The second pass ended at 15,539 lines. New form rules then took the app back up to 16,474. I went over it once more for code that does nothing for the user, and got to 15,851. Without blank lines, comments and docstrings that is 12,742 lines before and 12,207 after.
+The second pass ended at 15,539 lines, and new form rules took the app back up to 16,474. First I removed only code that did nothing for the user. That gave 15,851 lines, and I wrote here that 6,000 was out of reach without removing features.
 
-What went: job fields nobody reads, a second way to fetch a posting's text, four of the eight search fields, skill links nothing follows, a table of provinces that `pycountry` already has, and reading Word files, which the page never accepted.
+So I removed features, and let the model decide more. Now it is **7,965** lines. Without blank lines, comments and docstrings that is 12,742 lines before and **5,997** after.
 
-I had hoped for 6,000. Most of what is left is rules: what to mask, what a posting asks for, what a form question means, whether a sentence is true. Getting there would mean removing features, not tidying.
+| Gone or smaller | What does it now |
+|---|---|
+| The skill catalog, splitting a posting into sections, reading years and degrees by rules | One request reads the posting and quotes the profile for each skill. Code checks the quotes |
+| Four requests per résumé, with repair steps | One request, asked again only when the answer is broken |
+| Guessing the owner's name, address and city | The page asks once |
+| Many rules for single form questions, pay among them | The writer model answers, and the page lists it before Submit |
+| Forms with several pages | A Greenhouse form has one |
+| The "write it again" buttons, stored documents, the run diary, `reset` | Nothing. I did not need them |
+
+What still holds: masking and the guard on every request, the list of lines shown before anything is sent, the truth check, legal answers, no programmed Submit, private files. Masking gives the same output as before the cut on 4,129 texts. The truth check is less than half as long, and both versions refused all 538 false claims I made by changing a number, a tool, a verb, an employer or the ending of a true line.
 
 ## What it costs
 
 - One job site, one model provider, no fully local mode.
-- A skipped job cannot be brought back from the page.
-- Unusual résumé layouts read worse. The page lists the lines it could not place.
+- A skipped job cannot be brought back from the page, and a document cannot be rewritten: use both or skip.
+- The model's reading decides more, so the same posting can be judged differently on another day.
+- A line the model leaves out of a résumé is lost. Nothing fills it in.
+- A job that requires a citizenship is always skipped.
+- Unusual résumé layouts read worse.
 - After a crash the current job starts again. One that may have been sent never does.
 
 ## How I know it still works
 
-- **1,896 tests pass** on my Mac, in a fresh copy installed the way the README says.
-- **Live runs** with an invented person and with my own résumé: [proof](proof.md). I repeated the invented one after the last change to the code.
-- **The live evaluation** passes every mark: [latest results](../evals/results/latest.md).
-- **The last untangling changed nothing:** old and new code gave identical output on the recorded answers, on the attack sets, and on thousands of random cases.
+- **1,397 tests pass** on my Mac.
+- **Live runs** with an invented person and with my own résumé: [proof](proof.md). They were before the third pass.
+- **The live evaluation** ran once more on the smaller code: [latest results](../evals/results/latest.md).
 - **The rules are still tests.** The core knows nothing about the browser, the database or the model; only `entrypoints/` connects the parts; LangGraph stays in the files listed in [architecture](architecture.md); no model gets a tool that submits.
 
 ## Where shrinking hurt
@@ -50,10 +61,10 @@ I had hoped for 6,000. Most of what is left is rules: what to mask, what a posti
 Reviewers who had not done the cutting attacked the result, and found things the tests had missed:
 
 - The smaller privacy filter let through short street forms, such as "Dr" and "Ln", that the old one caught.
-- It was sure of a wrong name in 14 of 108 difficult résumés, against 5 before. Now it is 1, and an unclear header asks.
-- The first small truth check let through 181 of 821 false claims. Now it is 34; the old, larger one let through 217.
+- It was sure of a wrong name in 14 of 108 difficult résumés, against 5 before. Now code does not guess a name at all.
+- The first small truth check let through 181 of 821 false claims. A later version let through 34; the old, larger one let through 217. I have not repeated this set on the third pass.
 
 ## Not checked
 
 - I did not repeat the planted-bug test on today's smaller test suite. On the first pass both the old and the new tests missed 47 of 100 planted bugs in document writing.
-- A real employer's form, and the macOS and Windows launchers.
+- The whole app on a real employer's form after the third pass, and the macOS and Windows launchers.

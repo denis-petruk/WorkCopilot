@@ -23,7 +23,7 @@ def run_stages(names: Sequence[str], *, live: bool, limit: int | None, which: st
     cache: extraction.Cache = {}
 
     def run_extraction() -> StageResult:
-        with world(live=True, recorder=recorder) as context:
+        with world(live=True, recorder=recorder, candidate="software") as context:
             return extraction.run(context, cases, cache)
 
     table: dict[str, Callable[[], StageResult]] = {

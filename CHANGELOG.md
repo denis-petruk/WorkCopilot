@@ -2,11 +2,15 @@
 
 This is my diary of the project: what changed and why. Newest first. The longer reasoning is in [decisions](docs/decisions.md), and open defects are in [known issues](docs/known-issues.md).
 
-## 2026-12-23: a third pass over the code
+## 2026-12-23: half the code, and the model decides more
 
-- **The app is about 600 lines shorter, and nothing on the page changed.** *Why:* fields nobody read, a second way to fetch a posting and links between skills that nothing followed were still there. The numbers are in [the cleanup](docs/cleanup.md).
-- **Résumés are read from PDF only, also in code.** *Why:* the page never took a Word file, so the reader for it and two libraries were there for nothing.
-- **A posting's text always comes from its own page.** *Why:* there were two ways to get the same text, and only one was needed.
+- **The app went from 12,742 to 5,997 lines of code.** *Why:* I want to be able to read all of it. What went and what it costs is in [the cleanup](docs/cleanup.md).
+- **One request reads a posting and compares it with my profile.** It quotes the words that show each skill, and code checks that they are there. The skill catalog is gone. *Why:* the catalog knew software and little else, and it needed upkeep.
+- **One request reads a résumé.** *Why:* the stronger model does not need the parts, retries and repairs the small one did.
+- **The page asks for the name, city and country once.** *Why:* guessing them took hundreds of lines and was sometimes wrong.
+- **The model answers more form questions, pay among them.** Every answer is still listed before Submit. The law, consent, identity, health and current pay are still never the model's.
+- **The rewrite buttons, stored documents, the run diary and `reset` are gone.** *Why:* I did not use them.
+- **Résumés are read from PDF only, also in code.** *Why:* the page never took a Word file.
 
 ## 2026-12-23: the first real form
 
