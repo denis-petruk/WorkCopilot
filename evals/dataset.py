@@ -35,6 +35,7 @@ class Case:
         """The job model a perfect extraction would produce, for the stages that do not test extraction."""
         want = self.labels
         return JobModel(
+            score=100,
             countries=tuple(want["countries"]),
             sponsorship="not_offered" if want["sponsorship"] == "not_offered" else "",
             clearance="clearance" if want["clearance_required"] else "",

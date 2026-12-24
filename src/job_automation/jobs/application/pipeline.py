@@ -12,6 +12,7 @@ from job_automation.orchestration.run_edges import SeenRecord, VersionStamp, wor
 
 GREENHOUSE_CANDIDATE_LIMIT = 20  # one ranked batch across all configured public boards
 _ENOUGH_SKILLS: Final = 0.6  # share of the required skills
+_LEAST_SCORE: Final = 50  # of 100; on my labelled postings every job that fits got 75 or more
 
 
 def unhandled(
@@ -54,6 +55,8 @@ def ruled_out(model: JobModel, facts: CandidateFacts) -> SkipReason | None:
         return "hard_degree"
     held = sum(bool(skill.shown_by) for skill in model.required_skills)
     too_few = held < _ENOUGH_SKILLS * len(model.required_skills)
-    return "skills_below_60" if too_few or model.other_profession else None
+    if too_few or model.other_profession:
+        return "skills_below_60"
+    return "score_below_50" if model.score < _LEAST_SCORE else None
 
 

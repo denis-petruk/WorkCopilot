@@ -31,7 +31,7 @@ def _facts(*rights: WorkAuthorization, cleared: bool = False) -> CandidateFacts:
 
 def _asks(held: int = 0, missing: int = 0, **fields: Any) -> JobModel:
     skills = [AskedSkill(name="Python", shown_by="Python")] * held + [AskedSkill(name="Go")] * missing
-    return JobModel(required_skills=tuple(skills), **fields)
+    return JobModel(**{"required_skills": tuple(skills), "score": 80, **fields})
 
 
 _NO_SPONSOR = _asks(countries=("CA",), sponsorship="not_offered")
@@ -68,6 +68,9 @@ def test_where_the_owner_may_work_is_decided_in_code(
     (_asks(3, 2), _facts(), None),  # exactly 60%
     (_asks(1, 1), _facts(), "skills_below_60"),  # said to fit, but half of it is not in the profile
     (_asks(), _facts(), None),
+    (_asks(5, score=49), _facts(), "score_below_50"),
+    (_asks(5, score=50), _facts(), None),
+    (JobModel(), _facts(), "score_below_50"),  # the model said nothing about the job
 ])  # fmt: skip
 def test_the_models_reading_rules_out_the_rest(model: JobModel, facts: CandidateFacts, reason: str | None) -> None:
     assert ruled_out(model, facts) == reason

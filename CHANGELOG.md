@@ -15,6 +15,7 @@ I ran it on my own résumé. Three of 20 postings got documents, and only one fi
 - **On copies of 300 forms, 194 had no required field left empty.** It was 177. That run was before the fixes above. [The numbers](docs/evaluation.md#copies-of-300-real-forms).
 - **"First-generation professional" is declined, not guessed.** The model had made up a "No".
 - **The first documents come after about a minute.** The app reads for 30 seconds, then writes for the best posting so far. The rest is read in the next round. *What it costs:* a better posting may come second. [The times](docs/runbook.md#the-limit-of-the-free-key).
+- **A job scored below 50 of 100 is skipped.** *Why:* a job with a score of 0 came first in a test search. On my labelled postings every job that fits got 75 or more.
 - **Eight postings are read at once, not three.** With six, 18 public postings already took 54 seconds instead of 93. *Why:* the short version asks for more text about each posting, so one takes about three times as long as before.
 - **I tried shorter answers and dropped them.** The model gave line numbers and code put in the lines. One posting then took 4 to 7 seconds less, but on my labelled postings the model found 64% to 81% of the required skills instead of 88%. A job would look like a better match than it is.
 - **The docs now say that the free NVIDIA key limits the speed.** See [what to expect](docs/runbook.md#the-limit-of-the-free-key).

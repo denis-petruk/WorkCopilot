@@ -51,7 +51,9 @@ class ProviderPosting(DomainModel):
         return self
 
 
-SkipReason = Literal["hard_country", "hard_visa", "hard_clearance", "hard_years", "hard_degree", "skills_below_60"]
+SkipReason = Literal[
+    "hard_country", "hard_visa", "hard_clearance", "hard_years", "hard_degree", "skills_below_60", "score_below_50"
+]  # fmt: skip
 
 
 class AskedSkill(BaseModel):
