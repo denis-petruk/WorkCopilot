@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, fields
@@ -193,6 +193,21 @@ def _handle(url: str) -> str | None:
         return None
     found = parts[1] if len(parts) > 1 and parts[0].casefold() in ("in", "users", "u") else parts[0]
     return found.lstrip("@") if len(found) >= 3 else None
+
+
+def one_per_account(urls: Iterable[str]) -> tuple[str, ...]:
+    """Each address once, in its shortest form: "ca.linkedin.com/in/ann?trk=x" is "linkedin.com/in/ann", and a
+    repository is on the GitHub page that is listed too. An address cut by the end of a line goes when the whole is
+    there."""
+    shortest: dict[str, str] = {}
+    for url in urls:
+        address = re.split(r"[?#]", bare_link(url))[0].rstrip("/").casefold()
+        site = ".".join(address.partition("/")[0].split(".")[-2:])
+        key = f"{site}/{account}" if (account := _handle(address)) else address
+        shortest[key] = min(shortest.get(key, url), url, key=len)
+    return tuple(url for key, url in shortest.items() if not (
+        key.endswith("-") and any(other != key and other.startswith(key) for other in shortest)
+    ))  # fmt: skip
 
 
 def _words(values: tuple[str, ...], flags: int = re.IGNORECASE) -> re.Pattern[str] | None:

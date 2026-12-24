@@ -164,6 +164,19 @@ For my own résumé, one request took 81 and 87 seconds, with 5,691 tokens in an
 - **The risk:** when each request saw the whole résumé, the part with the skills ran on until its limit in all three tries. They took 114 seconds, 131 seconds, and one failed. With only its own text this did not happen, in two tries.
 - **The limit of the free key:** three requests at once use it up faster.
 
+**A third way: line numbers.** The model only says which lines belong to which job, and code copies the text. I tried it outside the app, on the same invented career in three layouts: plain, like a PDF with wrapped lines and a page header, and without bullet marks.
+
+| | Result |
+| --- | --- |
+| Time | 13, 14 and 28 s one at a time; 18 to 21 s when three ran at once |
+| Tokens in / out | about 4,900 / 920 |
+| Price | about $0.0012 |
+| Jobs with the right dates, bullets word for word | 5 of 5 and 40 of 40, in all six tries |
+| Projects with every bullet | 9 of 9, in all six tries |
+| Listed skills | 22 of 22 in the plain layout, 20 of 22 in the other two |
+
+It is about a third of the price and three to four times as fast, but not under 10 seconds. The lost skills have to be fixed before it can go into the app. The trial does not read the skills that only a bullet names, and it saw one invented career, no real PDF.
+
 ## Where a better number is not better quality
 
 **Letter length.** I lowered the minimum from 170 words to 90, then to 60. The length check uses the app's own limit, so this explains part of the improvement in every figure that depends on length. For length itself it can explain all of it: the eight baseline letters had 86 to 312 words, so each of them would pass today's limit unchanged. I lowered it because short, true letters were being padded. Do not read the length figure, or the share of drafts stopped by the gate, as proof of better writing.

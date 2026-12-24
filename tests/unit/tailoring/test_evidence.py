@@ -51,6 +51,12 @@ def test_contact_details_are_printed_by_code_and_never_told_to_the_writer() -> N
     assert all(str(value) in printed.split("\n## ")[0] for value in private)
 
 
+def test_a_profile_saved_with_one_account_twice_prints_it_once() -> None:
+    twice = ("https://ca.linkedin.com/in/mokonkwo?trk=x", "https://linkedin.com/in/mokonkwo/")
+    header = _rendered(_candidate(links=[{"type": "LinkedIn", "url": url} for url in twice])).split("\n## ")[0]
+    assert header.count("linkedin.com") == 1 and "https://linkedin.com/in/mokonkwo" in header
+
+
 def test_facts_are_numbered_under_their_job() -> None:
     evidence = facts()
     text, told = writer_facts(evidence)

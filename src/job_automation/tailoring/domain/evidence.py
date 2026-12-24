@@ -18,6 +18,7 @@ from job_automation.candidate.domain.models import (
     plausible_person_name,
 )
 from job_automation.jobs.domain.models import Job, JobModel
+from job_automation.shared.egress import one_per_account
 from job_automation.tailoring.domain.documents import (
     EvidenceHeader,
     EvidencePosition,
@@ -148,7 +149,7 @@ def _contact(candidate: Candidate) -> EvidenceHeader:
     return EvidenceHeader(
         name=" ".join(names), place=_place(where.city, where.region, where.country) if where else "",
         phone=info.phone_number, email=info.email,
-        links=tuple(dict.fromkeys(link.url.rstrip("/") for link in candidate.links)),
+        links=one_per_account(link.url.rstrip("/") for link in candidate.links),
     )  # fmt: skip
 
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from job_automation.candidate.domain.identity import WithheldIdentity, restore_links
 from job_automation.candidate.domain.identity import withhold_identity as _withhold
 from job_automation.candidate.domain.intake import ExtractedLink, ExtractedProject, ExtractedResume
@@ -58,6 +60,21 @@ def test_code_restores_project_links_and_adds_the_header_links() -> None:
         ("GitHub", "https://github.com/zqcodes"),
         ("Website", "https://zq-example.dev"),
     ]
+
+
+
+@pytest.mark.parametrize(("written", "behind", "kept"), [
+    ("linkedin.com/in/zaraquill", "https://ca.linkedin.com/in/zaraquill", ["https://linkedin.com/in/zaraquill"]),
+    ("linkedin.com/in/zaraquill", "https://www.linkedin.com/in/ZaraQuill/?trk=x", ["https://linkedin.com/in/zaraquill"]),
+    ("github.com/zaraquill", "https://github.com/zaraquill#top", ["https://github.com/zaraquill"]),
+    ("github.com/zaraquill", "https://github.com/zaraquill/widget", ["https://github.com/zaraquill"]),
+    ("linkedin.com/in/zara-\nquill", "https://www.linkedin.com/in/zara-quill", ["https://www.linkedin.com/in/zara-quill"]),
+    ("github.com/zaraquill", "https://gitlab.com/zaraquill", ["https://github.com/zaraquill", "https://gitlab.com/zaraquill"]),
+    ("zaraquill.dev/a", "https://zaraquill.dev/b", ["https://zaraquill.dev/a", "https://zaraquill.dev/b"]),
+])  # fmt: skip
+def test_an_account_is_listed_once_however_its_link_is_written(written: str, behind: str, kept: list[str]) -> None:
+    held = withhold_identity(f"Zara Quill\nzara@example.com | {written}\n\nExperience\nDeveloper\n\nLinks:\n{behind}")
+    assert [link.url for link in restore_links(ExtractedResume(), held).links] == kept
 
 
 _HEADER = """Mireille Okonkwo-Vasquez

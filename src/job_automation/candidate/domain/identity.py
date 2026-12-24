@@ -20,7 +20,7 @@ from job_automation.candidate.domain.privacy import (
     trim_url_punctuation,
     url_spans,
 )
-from job_automation.shared.egress import Identifiers, bare_link, fold_accents, mask
+from job_automation.shared.egress import Identifiers, bare_link, fold_accents, mask, one_per_account
 from job_automation.shared.errors import OwnerNameRequiredError
 
 # A scheme-less domain in the header. Lowercase ending only, so "Node.js" and "ASP.NET" stay prose.
@@ -198,8 +198,8 @@ def restore_links(extracted: ExtractedResume, held: WithheldIdentity) -> Extract
     for token, url in held.urls:  # a model sometimes drops the brackets
         text = re.sub(rf"\[?\b{token[1:-1]}\b\]?", json.dumps(url)[1:-1].replace("\\", r"\\"), text)
     restored = ExtractedResume.model_validate_json(text)
-    links = {bare_link(link.url).casefold(): link for link in restored.links}
+    links = {link.url: link for link in restored.links}
     for url in held.links:  # the text and the PDF's own annotations may both write the same address
         whole = url if "://" in url else f"https://{url}"
-        links.setdefault(bare_link(url).casefold(), ExtractedLink(type=_link_type(url), url=whole))
-    return restored.model_copy(update={"links": list(links.values())})
+        links.setdefault(whole, ExtractedLink(type=_link_type(url), url=whole))
+    return restored.model_copy(update={"links": [links[url] for url in one_per_account(links)]})
